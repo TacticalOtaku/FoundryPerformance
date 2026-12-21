@@ -4,9 +4,37 @@
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<title>Foundry Performance</title>
+		<style>
+			html, body, #app { height: 100%; margin: 0; }
+			body { background: #0b0d12; color: #f0ede6; overflow: hidden; }
+			@media (prefers-color-scheme: light) {
+				body { background: #f4efe6; color: #1c1915; }
+			}
+			.fp-init {
+				height: 100%;
+				display: grid;
+				place-items: center;
+				opacity: 0.72;
+			}
+			.fp-init svg {
+				width: 28px;
+				height: 28px;
+				fill: none;
+				stroke: currentColor;
+				stroke-width: 1.4;
+				stroke-linejoin: round;
+				animation: fp-init-pulse 1.4s ease-in-out infinite;
+			}
+			@keyframes fp-init-pulse { 50% { opacity: 0.28; } }
+			@media (prefers-reduced-motion: reduce) { .fp-init svg { animation: none; } }
+		</style>
 	</head>
 	<body>
-		<div id="app"></div>
+		<div id="app">
+			<div class="fp-init" aria-hidden="true">
+				<svg viewBox="0 0 16 16"><path d="M8 1.8L13.4 4.9v6.2L8 14.2 2.6 11.1V4.9zM5.6 10.1L8 5.6l2.4 4.5z" /></svg>
+			</div>
+		</div>
 		<script type="module" src="/src/main.ts"></script>
 	</body>
 </html>

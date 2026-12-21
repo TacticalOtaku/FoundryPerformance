@@ -13,12 +13,12 @@
 <style>
 	.sec {
 		display: grid;
-		gap: 12px;
+		gap: 14px;
 	}
 	.head {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: 10px;
 	}
 	.head::after {
 		content: "";
@@ -28,6 +28,6 @@
 	}
 	.body {
 		display: grid;
-		gap: 12px;
+		gap: 14px;
 	}
 </style>

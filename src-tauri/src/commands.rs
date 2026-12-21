@@ -3,7 +3,7 @@ use crate::launcher::{Launcher, Report, StateDto};
 use crate::model::{Server, Settings};
 use crate::probe::ProbeResult;
 use crate::windows::{self, WindowCoordinator};
-use crate::{cache, store};
+use crate::{cache, probe, store, tray};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Webview};
 
@@ -23,8 +23,37 @@ pub fn delete_server(state: State<'_, Launcher>, id: String) -> Result<Vec<Serve
 }
 
 #[tauri::command]
-pub fn save_settings(state: State<'_, Launcher>, settings: Settings) -> Result<Settings, String> {
-    state.save_settings(settings)
+pub fn save_settings(app: AppHandle, state: State<'_, Launcher>, settings: Settings) -> Result<Settings, String> {
+    let saved = state.save_settings(settings)?;
+    tray::set_lang(&app, state.lang());
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn reorder_servers(state: State<'_, Launcher>, ids: Vec<String>) -> Result<Vec<Server>, String> {
+    state.reorder_servers(&ids)
+}
+
+/// Opens a validated `http://` or `https://` URL in the user's default browser.
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let normalized = probe::normalize_url(&url)?;
+    let target = ::windows::core::HSTRING::from(normalized.as_str());
+    let op = ::windows::core::HSTRING::from("open");
+    let res = unsafe {
+        ::windows::Win32::UI::Shell::ShellExecuteW(
+            None,
+            &op,
+            &target,
+            None,
+            None,
+            ::windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        )
+    };
+    if (res.0 as isize) <= 32 {
+        return Err("notice.launchFailed".into());
+    }
+    Ok(())
 }
 
 #[tauri::command]

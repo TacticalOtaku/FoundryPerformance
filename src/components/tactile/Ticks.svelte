@@ -10,7 +10,7 @@
 <style>
 	.ticks {
 		position: relative;
-		height: 11px;
+		height: 12px;
 		font: 500 9.5px/1 var(--tc-font-mono);
 		color: var(--tc-muted);
 	}

@@ -7,9 +7,9 @@
 	import { tip, tipFor } from "../lib/tooltip.svelte";
 	import Band from "./tactile/Band.svelte";
 	import Button from "./tactile/Button.svelte";
+	import Icon from "./tactile/Icon.svelte";
 	import Label from "./tactile/Label.svelte";
 
-	/** idle → armed (ждём второго нажатия) → busy → итог на клавише, затем снова idle. */
 	type Phase = { kind: "idle" } | { kind: "armed" } | { kind: "busy" } | { kind: "done"; text: string; warn: boolean };
 
 	const ARM_MS = 4000;
@@ -23,8 +23,17 @@
 	const fmt = (n: number) => formatBytes(n, { mb: t("unit.mb"), gb: t("unit.gb") }, locale());
 
 	onMount(() => {
-		void backend.cacheSize().then((n) => (bytes = n)).catch(() => {});
-		return () => clearTimeout(timer);
+		let gone = false;
+		void backend
+			.cacheSize()
+			.then((n) => {
+				if (!gone) bytes = n;
+			})
+			.catch(() => {});
+		return () => {
+			gone = true;
+			clearTimeout(timer);
+		};
 	});
 
 	function later(ms: number) {
@@ -64,28 +73,41 @@
 		<span class="used">{bytes === null ? "…" : `${fmt(bytes)} / ${fmt(limit)}`}</span>
 	</div>
 	<Band value={bytes === null ? 0 : bytes / limit} label={t("cache.title")} />
-	<div>
+	<div class="act">
 		<Button
 			danger
 			armed={phase.kind === "armed" || (phase.kind === "done" && phase.warn)}
 			aria-live="polite"
 			disabled={phase.kind === "busy"}
-			onclick={onPress}>{label}</Button
+			onclick={onPress}
 		>
+			<Icon name={phase.kind === "done" && !phase.warn ? "check" : "trash"} size={13} />
+			{label}
+		</Button>
 	</div>
 </div>
 
 <style>
 	.cache {
 		display: grid;
-		gap: 8px;
+		gap: 10px;
+		padding: 13px 14px;
+		border: 1px solid var(--tc-line);
+		border-radius: 10px;
+		background: var(--tc-control-bg);
 	}
 	.head {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		gap: 12px;
 	}
 	.used {
-		font: 600 12.5px/1 var(--tc-font-mono);
+		font: 600 12px/1 var(--tc-font-mono);
+		color: var(--tc-ink);
+	}
+	.act {
+		display: flex;
+		padding-top: 2px;
 	}
 </style>

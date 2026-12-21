@@ -208,7 +208,8 @@ function createFakeHost(opts: {
 				},
 				update: (d) => {
 					lastHudData = d;
-				}
+				},
+				isVisible: () => hudVisible
 			};
 		},
 		send: (r) => reports.push(r),
@@ -542,5 +543,26 @@ describe("AgentRuntime", () => {
 		// Calling onCanvasReady again with identical target does not emit a duplicate resize
 		rt.onCanvasReady();
 		expect(f.resizes).toBe(1);
+	});
+
+	it("skips HUD updates while hidden and resumes immediately when shown", async () => {
+		const f = createFakeHost();
+		const rt = new AgentRuntime(makeBoot(), f.host);
+		await rt.onReady();
+		f.ticker.pushFrame(16.6);
+		rt.tick();
+		expect(f.lastHudData).toBeNull();
+
+		rt.toggleHud();
+		expect(f.hudVisible).toBe(true);
+		rt.tick();
+		expect(f.lastHudData).not.toBeNull();
+		expect(f.lastHudData!.fps).toBeGreaterThan(55);
+
+		const prev = f.lastHudData;
+		rt.toggleHud();
+		f.ticker.pushFrame(40);
+		rt.tick();
+		expect(f.lastHudData).toBe(prev);
 	});
 });

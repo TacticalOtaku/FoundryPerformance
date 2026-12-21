@@ -47,9 +47,21 @@ interface BenchResult extends FpsSummary {
 	min: number;
 }
 
+export type RunKind = "session" | "bench";
+
+export interface RunEntry {
+	avg: number;
+	low1: number;
+	min?: number | null;
+	profile: ProfileId;
+	kind: RunKind;
+	at: number;
+}
+
 interface ServerStats {
 	lastSession: FpsSummary | null;
 	lastBench: BenchResult | null;
+	runs?: RunEntry[];
 }
 
 interface Notice {

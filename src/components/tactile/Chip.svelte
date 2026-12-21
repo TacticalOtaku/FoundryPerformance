@@ -8,7 +8,14 @@
 	let { children, button = false, on = false, tip, ...rest }: Props = $props();
 </script>
 
-<svelte:element this={button ? "button" : "span"} type={button ? "button" : undefined} class="chip" class:on {@attach tooltip(() => tip)} {...rest}>
+<svelte:element
+	this={button ? "button" : "span"}
+	type={button ? "button" : undefined}
+	class="chip"
+	class:on
+	{@attach tooltip(() => tip)}
+	{...rest}
+>
 	{@render children()}
 </svelte:element>
 
@@ -16,22 +23,29 @@
 	.chip {
 		display: inline-flex;
 		align-items: center;
-		gap: 3px;
-		height: 20px;
+		gap: 4px;
+		height: 21px;
 		padding: 0 7px;
 		flex: none;
-		border-radius: 99px;
-		background: var(--tc-sunken);
+		border: 1px solid var(--tc-line-strong);
+		border-radius: 5px;
+		background: var(--tc-control-bg);
 		color: var(--tc-muted);
-		font: 500 10px/1 var(--tc-font-mono);
+		font: 500 10.5px/1 var(--tc-font-mono);
 		white-space: nowrap;
-		transition: color 160ms var(--tc-ease);
+		transition:
+			color 130ms var(--tc-ease),
+			background-color 130ms var(--tc-ease),
+			border-color 130ms var(--tc-ease);
 	}
 	button.chip:hover {
 		color: var(--tc-ink);
+		background: var(--tc-control-hover);
+		border-color: var(--tc-focus-border);
 	}
 	.on {
 		background: var(--tc-accent-soft);
+		border-color: color-mix(in srgb, var(--tc-accent) 42%, transparent);
 		color: var(--tc-accent-text);
 	}
 </style>

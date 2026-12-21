@@ -166,6 +166,15 @@ impl Launcher {
         self.effective_locale(d.settings.locale)
     }
 
+    pub fn theme_is_dark(&self) -> bool {
+        let pref = self.inner.lock().expect("launcher poisoned").settings.theme;
+        match pref {
+            Theme::Night => true,
+            Theme::Day => false,
+            Theme::Auto => system_prefers_dark(),
+        }
+    }
+
     pub fn state_dto(&self, version: String) -> StateDto {
         let d = self.inner.lock().expect("launcher poisoned");
         StateDto {
@@ -213,6 +222,30 @@ impl Launcher {
         if forget_server(&mut d.settings, id) {
             let _ = self.store.save_settings(&d.settings);
         }
+        Ok(d.servers.clone())
+    }
+
+    /// Persists a user-chosen server order; unknown IDs are ignored and missing servers remain at the end.
+    pub fn reorder_servers(&self, ids: &[String]) -> Result<Vec<Server>, String> {
+        let mut d = self.inner.lock().expect("launcher poisoned");
+        let mut next = Vec::with_capacity(d.servers.len());
+        for id in ids {
+            if let Some(s) = d.servers.iter().find(|s| &s.id == id) {
+                if !next.iter().any(|x: &Server| x.id == s.id) {
+                    next.push(s.clone());
+                }
+            }
+        }
+        for s in &d.servers {
+            if !next.iter().any(|x| x.id == s.id) {
+                next.push(s.clone());
+            }
+        }
+        if next == d.servers {
+            return Ok(next);
+        }
+        self.store.save_servers(&next).map_err(|_| "err.saveFailed".to_string())?;
+        d.servers = next;
         Ok(d.servers.clone())
     }
 
@@ -316,37 +349,45 @@ impl Launcher {
             }
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|t| t.as_secs()).unwrap_or(0);
-        let mut guard = self.inner.lock().expect("launcher poisoned");
-        let d = &mut *guard;
-        let Some(session) = d.session.as_mut() else {
-            return Err("rejected".into());
+        let (stats_snap, servers_snap, settings_snap) = {
+            let mut guard = self.inner.lock().expect("launcher poisoned");
+            let d = &mut *guard;
+            let Some(session) = d.session.as_mut() else {
+                return Err("rejected".into());
+            };
+            if let Report::FoundryUrl { .. } = &report {
+                if !session.origins.contains(&page.origin()) {
+                    session.origins.push(page.origin());
+                }
+            } else if !page_trusted(page, &session.origins) {
+                return Err("rejected".into());
+            }
+            if matches!(report, Report::WebglLost { early: true }) {
+                if session.fallback_done {
+                    return Ok(());
+                }
+                session.fallback_done = true;
+            }
+            let server_id = session.server_id.clone();
+            let fx = apply_report(&report, &server_id, now, &mut d.stats, &mut d.servers, &mut d.settings);
+            if fx.notice.is_some() {
+                d.notice = fx.notice;
+            }
+            (
+                fx.stats.then(|| d.stats.clone()),
+                fx.servers.then(|| d.servers.clone()),
+                fx.settings.then(|| d.settings.clone()),
+            )
         };
-        if let Report::FoundryUrl { .. } = &report {
-            if !session.origins.contains(&page.origin()) {
-                session.origins.push(page.origin());
-            }
-        } else if !page_trusted(page, &session.origins) {
-            return Err("rejected".into());
+        // Persist snapshots outside the mutex so disk `sync_all` never blocks state reads
+        if let Some(s) = stats_snap {
+            let _ = self.store.save_stats(&s);
         }
-        if matches!(report, Report::WebglLost { early: true }) {
-            if session.fallback_done {
-                return Ok(());
-            }
-            session.fallback_done = true;
+        if let Some(s) = servers_snap {
+            let _ = self.store.save_servers(&s);
         }
-        let server_id = session.server_id.clone();
-        let fx = apply_report(&report, &server_id, now, &mut d.stats, &mut d.servers, &mut d.settings);
-        if fx.stats {
-            let _ = self.store.save_stats(&d.stats);
-        }
-        if fx.servers {
-            let _ = self.store.save_servers(&d.servers);
-        }
-        if fx.settings {
-            let _ = self.store.save_settings(&d.settings);
-        }
-        if fx.notice.is_some() {
-            d.notice = fx.notice;
+        if let Some(s) = settings_snap {
+            let _ = self.store.save_settings(&s);
         }
         Ok(())
     }
@@ -427,6 +468,38 @@ fn describes_page(reported: &str, page: &url::Url) -> bool {
     probe::normalize_url(reported).is_ok_and(|u| u.origin() == page.origin())
 }
 
+const MAX_HISTORY: usize = 10;
+const SESSION_COALESCE_SECS: u64 = 120;
+
+fn push_history(stats: &mut ServerStats, entry: RunEntry) {
+    if entry.kind == RunKind::Session {
+        if let Some(last) = stats.runs.first_mut() {
+            if last.kind == RunKind::Session && last.profile == entry.profile && entry.at.saturating_sub(last.at) < SESSION_COALESCE_SECS {
+                *last = entry;
+                return;
+            }
+        }
+    }
+    stats.runs.insert(0, entry);
+    stats.runs.truncate(MAX_HISTORY);
+}
+
+#[cfg(windows)]
+fn system_prefers_dark() -> bool {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|k| k.get_value::<u32, _>("AppsUseLightTheme"))
+        .map(|v| v == 0)
+        .unwrap_or(true)
+}
+
+#[cfg(not(windows))]
+fn system_prefers_dark() -> bool {
+    true
+}
+
 fn apply_report(
     report: &Report,
     server_id: &str,
@@ -440,10 +513,13 @@ fn apply_report(
         Report::Session { avg, low1, profile } => {
             let s = stats.entry(server_id.to_string()).or_default();
             s.last_session = Some(FpsSummary { avg, low1, profile, at: now });
+            push_history(s, RunEntry { avg, low1, min: None, profile, kind: RunKind::Session, at: now });
             fx.stats = true;
         }
         Report::Bench { avg, low1, min, profile } => {
-            stats.entry(server_id.to_string()).or_default().last_bench = Some(BenchResult { avg, low1, min, profile, at: now });
+            let s = stats.entry(server_id.to_string()).or_default();
+            s.last_bench = Some(BenchResult { avg, low1, min, profile, at: now });
+            push_history(s, RunEntry { avg, low1, min: Some(min), profile, kind: RunKind::Bench, at: now });
             fx.stats = true;
         }
         Report::ProfileChanged { profile } => {

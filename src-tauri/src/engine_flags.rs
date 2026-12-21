@@ -20,6 +20,7 @@ pub fn build(engine: &EngineSettings) -> String {
         "--ignore-gpu-blocklist".into(),
         "--force-high-performance-gpu".into(),
         "--disable-renderer-backgrounding".into(),
+        "--disable-background-timer-throttling".into(),
         format!("--disk-cache-size={}", u64::from(engine.disk_cache_mb) * 1024 * 1024),
         "--js-flags=--max-old-space-size=4096".into(),
     ];
@@ -53,6 +54,7 @@ mod tests {
             "--ignore-gpu-blocklist",
             "--force-high-performance-gpu",
             "--disable-renderer-backgrounding",
+            "--disable-background-timer-throttling",
             "--disk-cache-size=2147483648",
             "--js-flags=--max-old-space-size=4096",
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",

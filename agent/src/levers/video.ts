@@ -6,25 +6,24 @@ export interface VideoLike {
 	play(): Promise<void>;
 }
 
-/** Видео-текстуры сцены: фон, тайлы, токены (PIXI v7 и v8). */
+/** Scene video textures: background, tiles, tokens (PIXI v7 and v8). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function collectVideos(canvas: any): HTMLVideoElement[] {
+	const meshes = canvas?.primary?.videoMeshes;
+	if (!meshes) return [];
 	const out = new Set<HTMLVideoElement>();
 	const add = (v: unknown) => {
 		if (typeof HTMLVideoElement !== "undefined" && v instanceof HTMLVideoElement) out.add(v);
 	};
-	const meshes = canvas?.primary?.videoMeshes;
-	if (meshes) {
-		for (const m of meshes) {
-			add(m?.sourceElement);
-			add(m?.texture?.baseTexture?.resource?.source);
-			add(m?.texture?.source?.resource);
-		}
+	for (const m of meshes) {
+		add(m?.sourceElement);
+		add(m?.texture?.baseTexture?.resource?.source);
+		add(m?.texture?.source?.resource);
 	}
-	return [...out];
+	return out.size ? [...out] : [];
 }
 
-/** Где у первого видео-меша лежит источник — чтобы поправить collectVideos, если путь в v14 другой. */
+/** Reports where the first video mesh stores its HTMLVideoElement source (for v14 diagnostics). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function probeVideoMesh(canvas: any): unknown {
 	const first = canvas?.primary?.videoMeshes?.values?.().next?.().value;
@@ -58,8 +57,14 @@ export class VideoController {
 	sync(): void {
 		const shouldPause = this.mode === "static" || (this.mode === "pauseUnfocused" && !this.focused);
 		const found = this.find();
-		// Видео ушедших сцен не держим до конца игры
-		for (const v of this.pausedByUs) if (!found.includes(v)) this.pausedByUs.delete(v);
+		if (found.length === 0) {
+			this.pausedByUs.clear();
+			return;
+		}
+		if (this.pausedByUs.size > 0) {
+			const present = new Set(found);
+			for (const v of this.pausedByUs) if (!present.has(v)) this.pausedByUs.delete(v);
+		}
 		for (const v of found) {
 			if (shouldPause) {
 				if (!v.paused) {

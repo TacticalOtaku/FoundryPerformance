@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use url::{Host, Url};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -95,19 +96,92 @@ pub fn parse_game_redirect(status: u16, location: Option<&str>) -> ProbeResult {
     }
 }
 
-/// Один клиент на всё приложение: он держит пул соединений, а лаунчер
-/// перепроверяет серверы раз в минуту.
-fn client() -> Option<&'static reqwest::Client> {
-    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
-    CLIENT.get_or_init(|| reqwest::Client::builder().timeout(Duration::from_secs(3)).build().ok()).as_ref()
+const MAX_STATUS_BYTES: usize = 16 * 1024;
+const HIDDEN_STATUS_TTL: Duration = Duration::from_secs(10 * 60);
+const MAX_CACHED_ORIGINS: usize = 256;
+
+fn hidden_status_cache() -> &'static Mutex<HashMap<String, Instant>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Для `/game`: редирект и есть ответ, следовать ему не нужно.
+fn origin_key(url: &Url) -> String {
+    url.origin().ascii_serialization()
+}
+
+fn status_known_hidden(origin: &str) -> bool {
+    let mut cache = hidden_status_cache().lock().expect("probe cache poisoned");
+    match cache.get(origin).copied() {
+        Some(until) if Instant::now() < until => true,
+        Some(_) => {
+            cache.remove(origin);
+            false
+        }
+        None => false,
+    }
+}
+
+fn mark_status_hidden(origin: String, hidden: bool) {
+    let mut cache = hidden_status_cache().lock().expect("probe cache poisoned");
+    if !hidden {
+        cache.remove(&origin);
+        return;
+    }
+    if cache.len() >= MAX_CACHED_ORIGINS {
+        let now = Instant::now();
+        cache.retain(|_, until| *until > now);
+        if cache.len() >= MAX_CACHED_ORIGINS {
+            cache.clear();
+        }
+    }
+    cache.insert(origin, Instant::now() + HIDDEN_STATUS_TTL);
+}
+
+/// Shared client with connection pooling and fast connect timeout for minute-interval probes.
+fn client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(2))
+                .timeout(Duration::from_secs(3))
+                .pool_idle_timeout(Duration::from_secs(60))
+                .tcp_nodelay(true)
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
+/// Redirect-free client for `/game`: only headers matter, never download the HTML body.
 fn bare_client() -> Option<&'static reqwest::Client> {
     static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
     CLIENT
-        .get_or_init(|| reqwest::Client::builder().timeout(Duration::from_secs(3)).redirect(reqwest::redirect::Policy::none()).build().ok())
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(2))
+                .timeout(Duration::from_secs(3))
+                .pool_idle_timeout(Duration::from_secs(60))
+                .tcp_nodelay(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .ok()
+        })
         .as_ref()
+}
+
+async fn read_capped_text(mut resp: reqwest::Response, max_bytes: usize) -> Option<String> {
+    if resp.content_length().is_some_and(|len| len as usize > max_bytes) {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(resp.content_length().unwrap_or(512).min(max_bytes as u64) as usize);
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return None;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8(buf).ok()
 }
 
 pub async fn probe(input: &str) -> ProbeResult {
@@ -115,16 +189,29 @@ pub async fn probe(input: &str) -> ProbeResult {
     let base = hosted_foundry(&slot).unwrap_or(slot);
     let (Ok(status_url), Ok(game_url)) = (base.join("api/status"), base.join("game")) else { return ProbeResult::default() };
     let (Some(client), Some(bare)) = (client(), bare_client()) else { return ProbeResult::default() };
-    let Ok(resp) = client.get(status_url).send().await else { return ProbeResult::default() };
-    if resp.status().is_server_error() {
-        return ProbeResult::default();
+    let origin = origin_key(&base);
+
+    // Skip `/api/status` round-trip for hosts known to hide it until TTL expires
+    if !status_known_hidden(&origin) {
+        let Ok(resp) = client.get(status_url).send().await else { return ProbeResult::default() };
+        if resp.status().is_server_error() {
+            return ProbeResult::default();
+        }
+        if let Some(body) = read_capped_text(resp, MAX_STATUS_BYTES).await {
+            if let Some(r) = parse_status(&body) {
+                mark_status_hidden(origin, false);
+                return r;
+            }
+        }
+        mark_status_hidden(origin.clone(), true);
     }
-    if let Some(r) = parse_status(&resp.text().await.unwrap_or_default()) {
-        return r;
-    }
-    // Хостинг закрыл /api/status — Foundry выдаёт себя редиректом с /game
+
+    // Hosting hid `/api/status` — Foundry reveals itself via redirect headers on `/game`
     match bare.get(game_url).send().await {
-        Err(_) => ProbeResult { reachable: true, ..ProbeResult::default() },
+        Err(_) => {
+            mark_status_hidden(origin, false);
+            ProbeResult { reachable: true, ..ProbeResult::default() }
+        }
         Ok(r) => parse_game_redirect(r.status().as_u16(), r.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok())),
     }
 }
@@ -202,6 +289,25 @@ mod tests {
             let r = parse_game_redirect(code, to);
             assert!(r.reachable && !r.foundry, "{code}");
         }
+    }
+
+    #[tokio::test]
+    async fn capped_status_read_skips_oversized_response_body() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = "x".repeat(MAX_STATUS_BYTES + 128);
+        let srv = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut req = [0u8; 1024];
+            let _ = s.read(&mut req);
+            let resp = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = s.write_all(resp.as_bytes());
+        });
+        let resp = client().unwrap().get(format!("http://{addr}/api/status")).send().await.unwrap();
+        assert_eq!(read_capped_text(resp, MAX_STATUS_BYTES).await, None);
+        let _ = srv.join();
     }
 
     /// Вживую: `cargo test live_sqyre_slot_reports_foundry -- --ignored` (сервер должен работать).

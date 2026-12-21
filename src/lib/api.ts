@@ -6,6 +6,8 @@ export interface LauncherBackend {
 	getState(): Promise<StateDto>;
 	saveServer(server: Server): Promise<Server[]>;
 	deleteServer(id: string): Promise<Server[]>;
+	reorderServers(ids: string[]): Promise<Server[]>;
+	openExternalUrl(url: string): Promise<void>;
 	saveSettings(settings: Settings): Promise<Settings>;
 	probe(url: string): Promise<ProbeResult>;
 	launch(serverId: string, safeMode: boolean): Promise<void>;
@@ -37,19 +39,23 @@ export interface LauncherBackend {
 	close(): Promise<void>;
 }
 
+// Cache module & window handles once instead of running dynamic import() on every IPC call
+let coreMod: Promise<typeof import("@tauri-apps/api/core")> | undefined;
+let eventMod: Promise<typeof import("@tauri-apps/api/event")> | undefined;
+let winHandle: Promise<ReturnType<(typeof import("@tauri-apps/api/window"))["getCurrentWindow"]>> | undefined;
+
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-	const { invoke } = await import("@tauri-apps/api/core");
+	const { invoke } = await (coreMod ??= import("@tauri-apps/api/core"));
 	return invoke<T>(cmd, args);
 }
 
 async function tauriListen<T>(event: string, cb: (payload: T) => void): Promise<() => void> {
-	const { listen } = await import("@tauri-apps/api/event");
+	const { listen } = await (eventMod ??= import("@tauri-apps/api/event"));
 	return listen<T>(event, (e) => cb(e.payload));
 }
 
-async function currentWindow() {
-	const { getCurrentWindow } = await import("@tauri-apps/api/window");
-	return getCurrentWindow();
+function currentWindow() {
+	return (winHandle ??= import("@tauri-apps/api/window").then((m) => m.getCurrentWindow()));
 }
 
 export function createTauriBackend(): LauncherBackend {
@@ -57,6 +63,8 @@ export function createTauriBackend(): LauncherBackend {
 		getState: () => tauriInvoke<StateDto>("get_state"),
 		saveServer: (server) => tauriInvoke<Server[]>("save_server", { server }),
 		deleteServer: (id) => tauriInvoke<Server[]>("delete_server", { id }),
+		reorderServers: (ids) => tauriInvoke<Server[]>("reorder_servers", { ids }),
+		openExternalUrl: (url) => tauriInvoke<void>("open_external_url", { url }),
 		saveSettings: (settings) => tauriInvoke<Settings>("save_settings", { settings }),
 		probe: (url) => tauriInvoke<ProbeResult>("probe_server", { url }),
 		launch: (serverId, safeMode) => tauriInvoke<void>("launch", { serverId, safeMode }),
@@ -104,6 +112,8 @@ function createLazyPreviewBackend(): LauncherBackend {
 		getState: call("getState"),
 		saveServer: call("saveServer"),
 		deleteServer: call("deleteServer"),
+		reorderServers: call("reorderServers"),
+		openExternalUrl: call("openExternalUrl"),
 		saveSettings: call("saveSettings"),
 		probe: call("probe"),
 		launch: call("launch"),

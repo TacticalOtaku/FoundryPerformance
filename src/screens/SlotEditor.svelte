@@ -1,6 +1,8 @@
 <script lang="ts">
 	import Button from "../components/tactile/Button.svelte";
 	import Field from "../components/tactile/Field.svelte";
+	import Icon from "../components/tactile/Icon.svelte";
+	import Label from "../components/tactile/Label.svelte";
 	import Primary from "../components/tactile/Primary.svelte";
 	import Segments from "../components/tactile/Segments.svelte";
 	import Shell from "../components/tactile/Shell.svelte";
@@ -38,7 +40,8 @@
 
 <div class="wrap" use:openWindow>
 	<form class="editor" onsubmit={save} novalidate data-part>
-		<Shell pad="22px 24px 20px">
+		<Shell pad="24px 26px 22px">
+			<Label>{t("main.slots")}</Label>
 			<h1>{isNew ? t("slot.new") : stored!.name}</h1>
 			<div class="fields">
 				<Field
@@ -60,7 +63,10 @@
 				/>
 				<Segments label={t("slot.profile")} options={profileOptions} value={draft.profile ?? "inherit"} onchange={(v) => (draft.profile = v === "inherit" ? null : v)} />
 				{#if !isNew}
-					<button type="button" class="link" onclick={() => app.openTuning({ kind: "server", id: draft.id })}>{t("slot.tune")}</button>
+					<button type="button" class="link" onclick={() => app.openTuning({ kind: "server", id: draft.id })}>
+						<Icon name="sliders" size={13} />
+						{t("slot.tune")}
+					</button>
 				{/if}
 			</div>
 			<footer class="actions">
@@ -71,6 +77,7 @@
 						onclick={() => (confirmDelete ? app.deleteServer(draft.id) : (confirmDelete = true))}
 						onblur={() => (confirmDelete = false)}
 					>
+						<Icon name="trash" size={13} />
 						{confirmDelete ? t("slot.deleteConfirm") : t("slot.delete")}
 					</Button>
 				{/if}
@@ -87,17 +94,18 @@
 		height: 100%;
 		display: grid;
 		place-items: center;
-		padding: 2px 14px 14px;
+		padding: 14px;
 	}
 	.editor {
-		width: min(480px, 100%);
+		width: min(500px, 100%);
 	}
 	h1 {
+		margin-top: 6px;
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
-		font: 700 18px/1.2 var(--tc-font-display);
-		letter-spacing: -0.02em;
+		font: 700 20px/1.15 var(--tc-font-display);
+		letter-spacing: -0.025em;
 	}
 	.fields {
 		display: grid;
@@ -106,7 +114,11 @@
 	}
 	.link {
 		justify-self: start;
-		font: 500 12px/1 var(--tc-font-mono);
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 4px 2px;
+		font: 500 12.5px/1 var(--tc-font-mono);
 		color: var(--tc-accent-text);
 	}
 	.link:hover {
@@ -116,6 +128,8 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
+		padding-top: 16px;
+		border-top: 1px solid var(--tc-line);
 	}
 	.sp {
 		flex: 1;

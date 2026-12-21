@@ -12,6 +12,7 @@ export interface HudLike {
 	toggleMenu(): void;
 	status(text: string): void;
 	update(data: HudData): void;
+	isVisible?(): boolean;
 }
 
 export interface AgentHost {
@@ -64,8 +65,12 @@ export class AgentRuntime {
 	private skipped = 0;
 	private measureOnly: boolean;
 	private tickerAttached = false;
+	private contextLossBoundTo: unknown = null;
 	private focused = true;
 	private resScale = 1;
+	private resDir: -1 | 0 | 1 = 0;
+	private tickCount = 0;
+	private cachedLow1 = 0;
 	private benchSamples: number[] | null = null;
 	private diagRunning = false;
 	private hud: HudLike | null = null;
@@ -138,31 +143,53 @@ export class AgentRuntime {
 		this.video.sync();
 	}
 
+	onFocusChange(): void {
+		const focused = this.host.isFocused();
+		if (focused === this.focused) return;
+		this.focused = focused;
+		if (!this.measureOnly) this.applyFocus();
+		this.video.setFocused(focused);
+		this.adaptive = resetTimers(this.adaptive);
+	}
+
 	tick(): void {
 		const window1s = Math.max(10, Math.round(this.levers.maxFps));
 		const avg = this.stats.avgMs(window1s);
-		const focused = this.host.isFocused();
-		if (focused !== this.focused) {
-			this.focused = focused;
-			if (!this.measureOnly) this.applyFocus();
-			this.video.setFocused(focused);
-			this.adaptive = resetTimers(this.adaptive);
-		}
+		this.onFocusChange();
 		// Never step adaptive resolution while diag or bench holds the canvas
-		if (this.levers.adaptive && !this.measureOnly && focused && avg > 0 && !this.diagRunning && !this.benchSamples) {
+		if (this.levers.adaptive && !this.measureOnly && this.focused && avg > 0 && !this.diagRunning && !this.benchSamples) {
 			const next = stepAdaptive(this.adaptive, this.adaptiveCfg, avg, this.host.now());
-			if (next.scale !== this.adaptive.scale) this.applyResolution(next.scale);
+			if (next.scale !== this.adaptive.scale) {
+				this.resDir = next.scale < this.adaptive.scale ? -1 : 1;
+				this.applyResolution(next.scale);
+			} else if (next.overSince !== null) {
+				this.resDir = -1;
+			} else if (next.stableSince !== null && next.scale < this.adaptiveCfg.max) {
+				this.resDir = 1;
+			} else {
+				this.resDir = 0;
+			}
 			this.adaptive = next;
+		} else {
+			this.resDir = 0;
 		}
 		if (avg > 0) {
 			this.sparkline.push(1000 / avg);
 			if (this.sparkline.length > 40) this.sparkline.shift();
 		}
-		this.hud?.update({
+		// Skip expensive 1% low calculation when HUD is hidden; throttle to 1 Hz when visible
+		if (!this.hud || this.hud.isVisible?.() === false) return;
+		if (this.tickCount % 4 === 0 || this.cachedLow1 === 0) {
+			this.cachedLow1 = this.stats.low1(window1s * 5);
+		}
+		this.tickCount++;
+		this.hud.update({
 			fps: avg > 0 ? 1000 / avg : 0,
-			low1: summarize(this.stats.recent(window1s * 5)).low1,
+			low1: this.cachedLow1,
 			ms: avg,
 			res: this.resScale,
+			resDir: this.resDir,
+			refreshHz: Number.isFinite(this.refreshHz) ? this.refreshHz : undefined,
 			profile: this.measureOnly ? null : this.profileId,
 			spark: this.sparkline
 		});
@@ -297,15 +324,21 @@ export class AgentRuntime {
 
 	private attachTicker(): void {
 		const ticker = this.host.ticker();
-		if (!ticker || this.tickerAttached) return;
-		this.tickerAttached = true;
-		ticker.add(() => {
-			const ms = ticker.deltaMS;
-			this.stats.push(ms);
-			this.benchSamples?.push(ms);
-		});
-		this.host.onWebglContextLost(() => this.host.send({ kind: "webglLost", early: this.host.now() - this.readyAt < 60000 }));
-		if (!this.measureOnly) this.applyFocus();
+		if (ticker && !this.tickerAttached) {
+			this.tickerAttached = true;
+			ticker.add(() => {
+				const ms = ticker.deltaMS;
+				this.stats.push(ms);
+				this.benchSamples?.push(ms);
+			});
+		}
+		// Re-bind WebGL context-lost handler if Foundry recreated the renderer
+		const r = this.host.renderer();
+		if (r && r !== this.contextLossBoundTo) {
+			this.contextLossBoundTo = r;
+			this.host.onWebglContextLost(() => this.host.send({ kind: "webglLost", early: this.host.now() - this.readyAt < 60000 }));
+		}
+		if (!this.measureOnly && ticker) this.applyFocus();
 	}
 
 	private async diagOnce(): Promise<void> {

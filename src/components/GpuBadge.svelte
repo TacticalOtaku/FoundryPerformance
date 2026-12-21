@@ -26,6 +26,6 @@
 		style={`color: ${color}`}
 		tip={{ title: t("gpu.title"), body: advice, checks }}
 	>
-		<Icon name="chip" />
+		<Icon name={level === "ok" ? "chip" : "warning"} size={15} />
 	</IconButton>
 {/if}

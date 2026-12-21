@@ -28,9 +28,7 @@
 	const mod = (...keys: (keyof Levers)[]) => keys.some((k) => over[k] !== undefined && over[k] !== null);
 	const server = $derived(tuning.server);
 	const title = $derived(server ? server.name : t("tuning.global"));
-	// Переключатель уровня: общие настройки (движок, вид) и правки выбранного сервера
 	const scopeServer = $derived(tuning.scopeServer);
-	// Без выбранного сервера второй сегмент виден, но недоступен — уровень всё равно понятен
 	const scopeOptions = $derived([
 		{ value: "global", label: t("tuning.global") },
 		scopeServer ? { value: scopeServer.id, label: scopeServer.name } : { value: "", label: t("tuning.scopeServer"), disabled: true }
@@ -59,13 +57,31 @@
 	const cacheOptions = $derived([1024, 2048, 4096].map((v) => ({ value: v, label: `${v / 1024} ${t("unit.gb")}` })));
 	const localeOptions = $derived((["auto", "ru", "en"] as LocalePref[]).map((v) => ({ value: v, label: v === "auto" ? t("locale.auto") : v.toUpperCase() })));
 	const themeOptions = $derived((["auto", "day", "night"] as ThemePref[]).map((v) => ({ value: v, label: t(`theme.${v}`) })));
+
+	let extraDraft = $derived(dto.settings.engine.extraArgs);
+	const badTokens = $derived(
+		extraDraft
+			.split(/\s+/)
+			.map((s) => s.trim())
+			.filter((s) => s.length > 0 && !s.startsWith("--"))
+	);
+
+	function saveExtraArgs(raw: string) {
+		const trimmed = raw.trim();
+		if (trimmed === dto.settings.engine.extraArgs) return;
+		void app.saveSettings({ engine: { ...dto.settings.engine, extraArgs: trimmed } });
+	}
 </script>
 
 <div class="tuning" use:openWindow>
 	<header class="head" data-part>
-		<IconButton label={t("tuning.back")} onclick={() => app.closeScreen()}><Icon name="back" /></IconButton>
-		<h1>{t("tuning.title")}</h1>
-		<span class="for">{title}</span>
+		<IconButton label={t("tuning.back")} onclick={() => app.closeScreen()}>
+			<Icon name="back" size={16} />
+		</IconButton>
+		<div class="titles">
+			<h1>{t("tuning.title")}</h1>
+			<span class="for">{title}</span>
+		</div>
 		{#if n > 0}<Pill>{t("tuning.changed", { n })}</Pill>{/if}
 		<span class="sp"></span>
 		<div class="scope">
@@ -81,7 +97,7 @@
 	</header>
 
 	<div class="body" data-part>
-		<Core fill scroll pad="18px 20px 22px">
+		<Core fill scroll pad="20px 22px 24px">
 			<div class="sections">
 				<Section title={t("tuning.sec.levers")}>
 					<Segments
@@ -92,17 +108,42 @@
 						onchange={(v) => app.setScopeProfile(v === "inherit" ? null : (v as ProfileId))}
 					/>
 					<div class="grid">
-						<Slider
-							label={t("tuning.resolution")}
-							tip={tipFor("resolution", t("tuning.resolution"))}
-							value={l.resMin}
-							min={LEVER_LIMITS.res.uiMin}
-							max={LEVER_LIMITS.res.uiMax}
-							step={LEVER_LIMITS.res.step}
-							format={(v) => (l.adaptive ? `${pct(v)}–${pct(l.resMax)}` : pct(v))}
-							modified={mod("resMin", "resMax")}
-							onchange={(v) => app.setResolution(v)}
-						/>
+						{#if l.adaptive}
+							<Slider
+								label={t("tuning.resMin")}
+								tip={tipFor("resolution", t("tuning.resMin"))}
+								value={l.resMin}
+								min={LEVER_LIMITS.res.uiMin}
+								max={LEVER_LIMITS.res.uiMax}
+								step={LEVER_LIMITS.res.step}
+								format={(v) => `${pct(v)}`}
+								modified={mod("resMin")}
+								onchange={(v) => app.setResolution(v)}
+							/>
+							<Slider
+								label={t("tuning.resMax")}
+								tip={tipFor("resolution", t("tuning.resMax"))}
+								value={l.resMax}
+								min={LEVER_LIMITS.res.uiMin}
+								max={LEVER_LIMITS.res.uiMax}
+								step={LEVER_LIMITS.res.step}
+								format={(v) => `${pct(v)}`}
+								modified={mod("resMax")}
+								onchange={(v) => app.setResolutionMax(v)}
+							/>
+						{:else}
+							<Slider
+								label={t("tuning.resolution")}
+								tip={tipFor("resolution", t("tuning.resolution"))}
+								value={l.resMin}
+								min={LEVER_LIMITS.res.uiMin}
+								max={LEVER_LIMITS.res.uiMax}
+								step={LEVER_LIMITS.res.step}
+								format={(v) => pct(v)}
+								modified={mod("resMin", "resMax")}
+								onchange={(v) => app.setResolution(v)}
+							/>
+						{/if}
 						<Slider
 							label={t("tuning.maxFps")}
 							tip={tipFor("maxFps", t("tuning.maxFps"))}
@@ -150,7 +191,14 @@
 						{/each}
 					</div>
 					<div class="grid">
-						<Segments label={t("tuning.video")} tip={tipFor("video", t("tuning.video"))} options={videoOptions} value={l.video} modified={mod("video")} onchange={(v) => app.setLevers({ video: v as VideoMode })} />
+						<Segments
+							label={t("tuning.video")}
+							tip={tipFor("video", t("tuning.video"))}
+							options={videoOptions}
+							value={l.video}
+							modified={mod("video")}
+							onchange={(v) => app.setLevers({ video: v as VideoMode })}
+						/>
 					</div>
 				</Section>
 
@@ -176,12 +224,29 @@
 						<Field
 							label={t("tuning.extraArgs")}
 							mono
-							value={dto.settings.engine.extraArgs}
+							bind:value={extraDraft}
 							placeholder="--flag=value"
 							spellcheck={false}
+							error={badTokens.length ? t("tuning.extraArgsBad", { tokens: badTokens.slice(0, 3).join(", ") }) : null}
 							hint={t("tuning.extraArgsHint")}
-							onchange={(e) => app.saveSettings({ engine: { ...dto.settings.engine, extraArgs: e.currentTarget.value } })}
-						/>
+							onchange={(e) => saveExtraArgs(e.currentTarget.value)}
+							onkeydown={(e) => {
+								if (e.key === "Enter") {
+									e.preventDefault();
+									saveExtraArgs(e.currentTarget.value);
+									e.currentTarget.blur();
+								}
+							}}
+						>
+							{#snippet end()}
+								{#if extraDraft.trim()}
+									<Button onclick={() => { extraDraft = ""; saveExtraArgs(""); }}>
+										<Icon name="close" size={12} />
+										{t("tuning.extraArgsClear")}
+									</Button>
+								{/if}
+							{/snippet}
+						</Field>
 					</Section>
 
 					<Section title={t("tuning.sec.look")}>
@@ -197,10 +262,22 @@
 	</div>
 
 	<footer class="foot" data-part>
-		<span>{t("tuning.engineLine", { angle: dto.settings.engine.angle.toUpperCase(), cache: dto.settings.engine.diskCacheMb / 1024 })}</span>
-		<span class="sp"></span>
-		<span class="legend"><i aria-hidden="true"></i>{t("tuning.modifiedLegend")}</span>
-		<Button disabled={n === 0} onclick={() => app.resetOverrides()}>{t("tuning.reset")}</Button>
+		{#if app.undoSnapshot}
+			<span class="undo-msg" role="status">{t("tuning.undone", { n: app.undoSnapshot.count })}</span>
+			<Button onclick={() => void app.undoResetOverrides()}>
+				<Icon name="rotateLeft" size={13} />
+				{t("tuning.undo")}
+			</Button>
+			<span class="sp"></span>
+		{:else}
+			<span>{t("tuning.engineLine", { angle: dto.settings.engine.angle.toUpperCase(), cache: dto.settings.engine.diskCacheMb / 1024 })}</span>
+			<span class="sp"></span>
+			{#if n > 0}<span class="legend"><i aria-hidden="true"></i>{t("tuning.modifiedLegend")}</span>{/if}
+		{/if}
+		<Button disabled={n === 0} onclick={() => app.resetOverrides()}>
+			<Icon name="rotateLeft" size={13} />
+			{t("tuning.reset")}
+		</Button>
 	</footer>
 </div>
 
@@ -209,8 +286,8 @@
 		height: 100%;
 		display: grid;
 		grid-template-rows: auto minmax(0, 1fr) auto;
-		gap: 10px;
-		padding: 2px 14px 14px;
+		gap: 12px;
+		padding: 12px 14px 14px;
 	}
 	.head {
 		display: flex;
@@ -218,24 +295,31 @@
 		gap: 10px;
 		min-width: 0;
 	}
+	.titles {
+		display: flex;
+		align-items: baseline;
+		gap: 10px;
+		min-width: 0;
+	}
 	h1 {
 		font: 700 18px/1.1 var(--tc-font-display);
-		letter-spacing: -0.02em;
+		letter-spacing: -0.025em;
 	}
 	.for {
 		min-width: 0;
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
-		font: 500 12.5px/1 var(--tc-font-mono);
+		font: 500 12px/1 var(--tc-font-mono);
 		color: var(--tc-muted);
 	}
 	.sp {
 		flex: 1;
 	}
 	.scope {
-		width: 300px;
-		flex: none;
+		min-width: 340px;
+		max-width: 440px;
+		flex: 0 1 auto;
 	}
 	.body {
 		min-height: 0;
@@ -251,12 +335,13 @@
 		align-items: start;
 	}
 	.toggles {
-		gap: 0 24px;
+		gap: 2px 18px;
 	}
 	.foot {
 		display: flex;
 		align-items: center;
 		gap: 12px;
+		padding: 0 2px;
 		font: 500 11px/1 var(--tc-font-mono);
 		color: var(--tc-muted);
 	}
@@ -270,6 +355,8 @@
 		height: 6px;
 		border-radius: 99px;
 		background: var(--tc-accent);
-		box-shadow: 0 0 6px var(--tc-glow);
+	}
+	.undo-msg {
+		color: var(--tc-ink);
 	}
 </style>

@@ -99,6 +99,8 @@ pub fn run() {
             commands::get_state,
             commands::save_server,
             commands::delete_server,
+            commands::reorder_servers,
+            commands::open_external_url,
             commands::save_settings,
             commands::probe_server,
             commands::launch,

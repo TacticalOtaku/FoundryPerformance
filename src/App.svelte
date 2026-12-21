@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from "svelte";
 	import TitleBar from "./components/TitleBar.svelte";
 	import GpuBadge from "./components/GpuBadge.svelte";
 	import UpdatePill from "./components/UpdatePill.svelte";
@@ -20,19 +21,28 @@
 	import { app } from "./lib/store.svelte";
 	import type { ModeDto } from "./lib/types";
 
-	// Режим решает Rust: тот же exe — установщик, удаление или лаунчер; сплэш — отдельное окно
 	let mode = $state<ModeDto | null>(null);
 	let splash = $state(false);
-	void backend.windowLabel().then(async (label) => {
-		if (label === "splash") {
-			splash = true;
-			await app.loadForSplash();
-			return;
-		}
-		const m = await backend.getMode();
-		mode = m;
-		if (m.mode === "launcher") void app.load();
-		else setLocale(navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en");
+
+	onMount(() => {
+		let cancelled = false;
+		void backend.windowLabel().then(async (label) => {
+			if (cancelled) return;
+			if (label === "splash") {
+				splash = true;
+				await app.loadForSplash();
+				return;
+			}
+			const m = await backend.getMode();
+			if (cancelled) return;
+			mode = m;
+			if (m.mode === "launcher") void app.load();
+			else setLocale(navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en");
+		});
+		return () => {
+			cancelled = true;
+			app.dispose();
+		};
 	});
 
 	const channel = $derived(
@@ -57,7 +67,7 @@
 	const dark = $derived(themePref === "night" || (themePref === "auto" && systemDark));
 	const accent = $derived(accentStyle(app.dto?.settings.accent ?? DEFAULT_ACCENT));
 
-	// Смена темы гасит переходы на два кадра — иначе токены доезжают вразнобой
+	// Smooth synchronous cross-fade when switching Obsidian <-> Warm Parchment (BestiaryJournal style)
 	let root = $state<HTMLDivElement>();
 	let shownDark: boolean | undefined;
 	$effect(() => {
@@ -68,10 +78,24 @@
 		}
 		shownDark = next;
 		const el = root;
-		el.classList.add("fp-no-transitions");
-		requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("fp-no-transitions")));
+		el.classList.add("fp-theme-fade");
+		const timer = setTimeout(() => el.classList.remove("fp-theme-fade"), 300);
+		return () => clearTimeout(timer);
 	});
+
+	function onGlobalKey(e: KeyboardEvent) {
+		if (mode?.mode !== "launcher" || !app.dto || splash) return;
+		if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+			e.preventDefault();
+			app.openTuning(app.selected ? { kind: "server", id: app.selected.id } : { kind: "global" });
+		} else if (e.key === "Escape" && app.screen !== "main" && !e.defaultPrevented) {
+			e.preventDefault();
+			app.closeScreen();
+		}
+	}
 </script>
+
+<svelte:window onkeydown={onGlobalKey} />
 
 <div class="tc-root" class:fp-app={!splash} bind:this={root} data-theme={dark ? "dark" : "light"} style={accent}>
 	{#if splash}
@@ -89,7 +113,10 @@
 						label={t("main.tune")}
 						size={30}
 						on={app.screen === "tuning"}
-						onclick={() => app.openTuning(app.selected ? { kind: "server", id: app.selected.id } : { kind: "global" })}
+						onclick={() =>
+							app.screen === "tuning"
+								? app.closeScreen()
+								: app.openTuning(app.selected ? { kind: "server", id: app.selected.id } : { kind: "global" })}
 					>
 						<Icon name="sliders" />
 					</IconButton>
@@ -108,7 +135,10 @@
 			{:else if mode?.mode === "uninstall"}
 				<UninstallScreen />
 			{:else if !app.dto}
-				<div class="boot">…</div>
+				<div class="boot" role="status" aria-live="polite">
+					<span class="boot-mark" aria-hidden="true"><Icon name="app" size={28} /></span>
+					<span class="boot-lbl">{t("main.loading")}</span>
+				</div>
 			{:else if app.screen === "tuning"}
 				<TuningScreen />
 			{:else if app.screen === "slot" && app.editing}
@@ -124,16 +154,41 @@
 <style>
 	.fp-app {
 		display: grid;
-		grid-template-rows: 44px minmax(0, 1fr);
+		grid-template-rows: 46px minmax(0, 1fr);
 	}
 	.screen {
 		min-height: 0;
+		overflow: hidden;
 	}
 	.boot {
+		height: 100%;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 12px;
+		color: var(--tc-muted);
+	}
+	.boot-mark {
 		display: grid;
 		place-items: center;
-		height: 100%;
-		color: var(--tc-muted);
-		font: 500 12px var(--tc-font-mono);
+		color: var(--tc-ink);
+		opacity: 0.75;
+		animation: fp-boot-pulse 1.4s ease-in-out infinite;
+	}
+	.boot-lbl {
+		font: 500 11px/1 var(--tc-font-mono);
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+	}
+	@keyframes fp-boot-pulse {
+		50% {
+			opacity: 0.28;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.boot-mark {
+			animation: none;
+		}
 	}
 </style>

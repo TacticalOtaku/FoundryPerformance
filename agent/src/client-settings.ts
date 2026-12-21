@@ -9,12 +9,13 @@ export const CORE_KEYS = {
 	mipmap: "core.mipmap"
 } as const;
 
+const BACKUP_KEY = "fp.backup.core";
 const FOUNDRY_MAX_FPS = 60;
 
 export function coreValues(l: Levers): Record<string, unknown> {
 	return {
 		[CORE_KEYS.perfMode]: l.perfMode,
-		// Настройка Foundry ограничена 60; потолок выше ставим прямо на тикер (FocusThrottle)
+		// Foundry caps its setting at 60; higher limits are applied directly on the ticker
 		[CORE_KEYS.maxFps]: Math.min(l.maxFps, FOUNDRY_MAX_FPS),
 		[CORE_KEYS.pixelRatioScaling]: l.pixelRatioScaling,
 		[CORE_KEYS.lightAnimation]: l.lightAnimation,
@@ -23,14 +24,48 @@ export function coreValues(l: Levers): Record<string, unknown> {
 	};
 }
 
-/** Foundry хранит client-настройки в localStorage как JSON под ключом `namespace.key`. */
-export function writePreboot(storage: { setItem(k: string, v: string): void }, values: Record<string, unknown>): void {
+export interface PrebootStorage {
+	getItem?(k: string): string | null;
+	setItem(k: string, v: string): void;
+	removeItem(k: string): void;
+}
+
+/**
+ * Foundry stores client settings in localStorage as JSON under `namespace.key`.
+ * Captures the user's original pre-client values once so safe mode can restore them.
+ */
+export function writePreboot(storage: PrebootStorage, values: Record<string, unknown>): void {
+	if (typeof storage.getItem === "function" && storage.getItem(BACKUP_KEY) === null) {
+		const original: Record<string, string | null> = {};
+		for (const k of Object.keys(values)) original[k] = storage.getItem(k);
+		storage.setItem(BACKUP_KEY, JSON.stringify(original));
+	}
 	for (const [k, v] of Object.entries(values)) storage.setItem(k, JSON.stringify(v));
 }
 
-/** Безопасный режим: убирает записанное `writePreboot` — без ключа Foundry берёт своё умолчание. */
-export function clearPreboot(storage: { removeItem(k: string): void }): void {
-	for (const k of Object.values(CORE_KEYS)) storage.removeItem(k);
+/** Safe mode: restores the player's pre-client values when backed up, otherwise clears managed keys. */
+export function clearPreboot(storage: PrebootStorage): void {
+	let restored = false;
+	if (typeof storage.getItem === "function") {
+		const raw = storage.getItem(BACKUP_KEY);
+		if (raw) {
+			try {
+				const original = JSON.parse(raw) as Record<string, string | null>;
+				for (const k of Object.values(CORE_KEYS)) {
+					const prev = original[k];
+					if (typeof prev === "string") storage.setItem(k, prev);
+					else storage.removeItem(k);
+				}
+				restored = true;
+			} catch {
+				/* corrupted backup falls back to removing keys */
+			}
+			storage.removeItem(BACKUP_KEY);
+		}
+	}
+	if (!restored) {
+		for (const k of Object.values(CORE_KEYS)) storage.removeItem(k);
+	}
 }
 
 export interface SettingsHost {
@@ -50,7 +85,7 @@ export interface ReconcileResult {
 export async function reconcile(game: SettingsHost, values: Record<string, unknown>): Promise<ReconcileResult> {
 	const result: ReconcileResult = { applied: [], missing: [], failed: [] };
 	for (const [full, value] of Object.entries(values)) {
-		// Мировые настройки не трогаем никогда: у ГМа это изменило бы игру всем игрокам
+		// Never modify world-scoped settings (as GM that would alter every player's game)
 		const scope = game.settings.settings.get(full)?.scope;
 		if (scope !== "client" && scope !== "user") {
 			result.missing.push(full);
@@ -86,7 +121,7 @@ interface ModuleSetting {
 
 const MODULE_SETTINGS: ModuleSetting[] = [
 	{ module: "sequencer", key: "sequencer.effectsEnabled", value: (l) => l.sequencer },
-	// FXMaster 8.x: клиентская `enable`; `disableAll` — мировая, её не трогаем
+	// FXMaster 8.x: client-scoped `enable`; `disableAll` is world-scoped
 	{ module: "fxmaster", key: "fxmaster.enable", value: (l) => l.fxmaster }
 ];
 

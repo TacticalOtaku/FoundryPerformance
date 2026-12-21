@@ -16,6 +16,7 @@
 		flex-direction: column;
 		border-radius: var(--tc-r-block);
 		background: var(--tc-surface);
+		border: 1px solid var(--tc-line);
 		box-shadow: var(--tc-raise);
 	}
 	.fill {

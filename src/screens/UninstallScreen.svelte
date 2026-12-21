@@ -1,5 +1,7 @@
 <script lang="ts">
 	import Button from "../components/tactile/Button.svelte";
+	import Icon from "../components/tactile/Icon.svelte";
+	import Label from "../components/tactile/Label.svelte";
 	import Primary from "../components/tactile/Primary.svelte";
 	import Shell from "../components/tactile/Shell.svelte";
 	import Toggle from "../components/tactile/Toggle.svelte";
@@ -27,11 +29,12 @@
 
 <div class="wrap" use:openWindow>
 	<div class="card" data-part>
-		<Shell pad="22px 24px 20px">
+		<Shell pad="24px 26px 22px">
+			<Label>{t("uninstall.channel")}</Label>
 			<h1>{t("uninstall.title")}</h1>
 			<p class="lead">{t("uninstall.lead")}</p>
 			{#if phase === "done"}
-				<p class="done" role="status">{t("uninstall.done")}</p>
+				<p class="done" role="status"><Icon name="check" size={15} />{t("uninstall.done")}</p>
 				<div class="actions"><Button onclick={() => backend.close()}>{t("uninstall.close")}</Button></div>
 			{:else}
 				<div class="opt">
@@ -53,21 +56,27 @@
 		height: 100%;
 		display: grid;
 		place-items: center;
-		padding: 2px 14px 14px;
+		padding: 14px;
 	}
 	.card {
-		width: min(480px, 100%);
+		width: min(490px, 100%);
 	}
 	h1 {
-		font: 700 22px/1.15 var(--tc-font-display);
-		letter-spacing: -0.02em;
+		margin-top: 8px;
+		font: 700 20px/1.18 var(--tc-font-display);
+		letter-spacing: -0.025em;
 	}
 	.lead {
 		margin-top: 10px;
 		color: var(--tc-muted);
+		font-size: 13.5px;
 	}
 	.opt {
 		margin-top: 18px;
+		padding: 6px 10px;
+		border: 1px solid var(--tc-line);
+		border-radius: 10px;
+		background: var(--tc-control-bg);
 	}
 	.status,
 	.err {
@@ -81,6 +90,9 @@
 		color: var(--tc-danger);
 	}
 	.done {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
 		margin-top: 18px;
 		font-weight: 600;
 		color: var(--tc-good);
@@ -90,5 +102,7 @@
 		justify-content: flex-end;
 		gap: 8px;
 		margin-top: 22px;
+		padding-top: 16px;
+		border-top: 1px solid var(--tc-line);
 	}
 </style>

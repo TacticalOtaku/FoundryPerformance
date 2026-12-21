@@ -1,7 +1,7 @@
 import { backend as defaultBackend, type LauncherBackend } from "./api";
 import type { GpuProbe } from "./gpu";
 import { setLocale, t } from "./i18n.svelte";
-import type { Levers, Overrides, ProbeResult, ProfileId, Server, Settings, StateDto, UpdateInfo } from "./types";
+import type { Levers, Overrides, ProbeResult, ProfileId, RunEntry, Server, Settings, StateDto, UpdateInfo } from "./types";
 
 type Screen = "main" | "tuning" | "slot";
 type UpdateCheck = "idle" | "checking" | "current" | "available" | "failed";
@@ -14,6 +14,8 @@ export type Scope = { kind: "global" } | { kind: "server"; id: string };
 
 export interface LastRun {
 	fps: number;
+	low1: number;
+	min?: number;
 	profile: ProfileId;
 	kind: "bench" | "session";
 }
@@ -23,8 +25,11 @@ export interface SlotView {
 	tone: Tone;
 	detailKey: string;
 	world: string;
+	version: string | null;
+	users: number | null;
 	host: string;
 	run: LastRun | null;
+	history: RunEntry[];
 	reason: IntentReason | null;
 }
 
@@ -68,6 +73,9 @@ const STATUS_DETAIL: Record<SlotStatus, string> = {
 
 const UPDATE_EVERY_MS = 30 * 60_000;
 const PROBE_EVERY_MS = 60_000;
+const PROBE_STALE_MS = 30_000;
+const PROBE_CONCURRENCY = 4;
+const PROBE_BACKOFF_MS = 2 * 60_000;
 
 const snap = <T>(v: T): T => $state.snapshot(v) as T;
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
@@ -125,9 +133,9 @@ function hostOf(url: string): string {
 
 function lastRunOf(stats: StateDto["stats"][string] | undefined): LastRun | null {
 	const b = stats?.lastBench;
-	if (b) return { fps: Math.round(b.avg), profile: b.profile, kind: "bench" };
+	if (b) return { fps: Math.round(b.avg), low1: Math.round(b.low1), min: Math.round(b.min), profile: b.profile, kind: "bench" };
 	const s = stats?.lastSession;
-	return s ? { fps: Math.round(s.avg), profile: s.profile, kind: "session" } : null;
+	return s ? { fps: Math.round(s.avg), low1: Math.round(s.low1), profile: s.profile, kind: "session" } : null;
 }
 
 export interface StorageLike {
@@ -165,6 +173,8 @@ export class AppStore {
 	update = $state<UpdateInfo | null>(null);
 	/** Итог ручной проверки обновлений; через несколько секунд снова idle. */
 	updateCheck = $state<UpdateCheck>("idle");
+	/** Last reset overrides snapshot so "Reset to profile" supports instant Undo. */
+	undoSnapshot = $state<{ scope: Scope; overrides: Overrides; count: number } | null>(null);
 
 	#backend: LauncherBackend;
 	#storage: StorageLike | undefined;
@@ -177,7 +187,12 @@ export class AppStore {
 	#setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
 	#clearTimeout: (id: ReturnType<typeof setTimeout>) => void;
 	#checkReset: ReturnType<typeof setTimeout> | undefined;
+	#undoTimer: ReturnType<typeof setTimeout> | undefined;
 	#intervals: ReturnType<typeof setInterval>[] = [];
+	#inflightProbes = new Map<string, Promise<void>>();
+	#probeFailures = new Map<string, { count: number; retryAt: number }>();
+	#lastProbeAt = 0;
+	#removeVisibility: (() => void) | undefined;
 
 	constructor(backend: LauncherBackend, env: StoreEnv = {}) {
 		this.#backend = backend;
@@ -239,13 +254,18 @@ export class AppStore {
 		const status = slotStatusOf(s, probe);
 		const lastServer = dto.settings.lastServer;
 		const reason: IntentReason | null = !lastServer ? null : s.id === lastServer ? "last" : "manual";
+		const live = probe && probe !== "pending" ? probe : null;
+		const st = dto.stats[s.id];
 		return {
 			status,
 			tone: STATUS_TONE[status],
 			detailKey: STATUS_DETAIL[status],
-			world: probe && probe !== "pending" ? (probe.world ?? "") : "",
+			world: live?.world ?? "",
+			version: live?.version ?? null,
+			users: live?.users ?? null,
 			host: hostOf(s.url),
-			run: lastRunOf(dto.stats[s.id]),
+			run: lastRunOf(st),
+			history: st?.runs ?? [],
 			reason
 		};
 	}
@@ -256,15 +276,27 @@ export class AppStore {
 		this.applyLocale();
 		void this.#backend.gpuProbe().then((p) => (this.gpu = p)).catch(() => {});
 		this.selectedId = dto.servers.find((s) => s.id === dto.settings.lastServer)?.id ?? dto.servers[0]?.id ?? null;
-		for (const s of dto.servers) void this.probe(s);
+		void this.probeAll();
 		void this.checkUpdate();
-		this.#intervals.push(this.#setInterval(() => void this.checkUpdate(), UPDATE_EVERY_MS));
-		// Пока лаунчер открыт, кружки сами обновляются — видно, когда ГМ запустил сервер
+		this.#intervals.push(this.#setInterval(() => {
+			if (typeof document === "undefined" || !document.hidden) void this.checkUpdate();
+		}, UPDATE_EVERY_MS));
+		// Pause background polling when hidden to save network traffic and battery
 		this.#intervals.push(
 			this.#setInterval(() => {
-				for (const s of this.dto?.servers ?? []) void this.probe(s, true);
+				if (typeof document !== "undefined" && document.hidden) return;
+				void this.probeAll(true);
 			}, PROBE_EVERY_MS)
 		);
+		if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+			const onVis = () => {
+				if (!document.hidden && Date.now() - this.#lastProbeAt >= PROBE_STALE_MS) {
+					void this.probeAll(true);
+				}
+			};
+			document.addEventListener("visibilitychange", onVis);
+			this.#removeVisibility = () => document.removeEventListener("visibilitychange", onVis);
+		}
 	}
 
 	/** Сплэш: только тема, акцент и язык — без проб серверов и фоновой проверки обновлений. */
@@ -278,6 +310,10 @@ export class AppStore {
 		this.#intervals = [];
 		if (this.#checkReset !== undefined) this.#clearTimeout(this.#checkReset);
 		this.#checkReset = undefined;
+		if (this.#undoTimer !== undefined) this.#clearTimeout(this.#undoTimer);
+		this.#undoTimer = undefined;
+		this.#removeVisibility?.();
+		this.#removeVisibility = undefined;
 	}
 
 	private applyLocale(): void {
@@ -285,10 +321,54 @@ export class AppStore {
 		this.#setDocumentLocale(pref === "auto" ? this.#systemLocale() : pref);
 	}
 
-	/** `quiet` — фоновая перепроверка без мигания «проверка…». */
-	async probe(s: Server, quiet = false): Promise<void> {
+	/** Probes servers with capped concurrency; quiet polls respect backoff for unreachable hosts. */
+	async probeAll(quiet = false): Promise<void> {
+		this.#lastProbeAt = Date.now();
+		const now = this.#lastProbeAt;
+		const queue = (this.dto?.servers ?? []).filter((s) => {
+			if (!quiet) return true;
+			const fail = this.#probeFailures.get(s.id);
+			return !fail || now >= fail.retryAt;
+		});
+		if (!queue.length) return;
+		let idx = 0;
+		const workers = Array.from({ length: Math.min(PROBE_CONCURRENCY, queue.length) }, async () => {
+			while (idx < queue.length) {
+				const s = queue[idx++];
+				await this.probe(s, quiet);
+			}
+		});
+		await Promise.allSettled(workers);
+	}
+
+	/** `quiet` skips resetting the indicator to "checking"; concurrent calls per slot are deduplicated. */
+	probe(s: Server, quiet = false): Promise<void> {
+		const existing = this.#inflightProbes.get(s.id);
+		if (existing) return existing;
 		if (!quiet || !this.probes[s.id]) this.probes[s.id] = "pending";
-		this.probes[s.id] = await this.#backend.probe(s.gameUrl ?? s.url);
+		const task = this.#backend
+			.probe(s.gameUrl ?? s.url)
+			.then((res) => {
+				if (!this.dto?.servers.some((x) => x.id === s.id)) return;
+				this.probes[s.id] = res;
+				if (res.reachable) {
+					this.#probeFailures.delete(s.id);
+				} else {
+					const count = (this.#probeFailures.get(s.id)?.count ?? 0) + 1;
+					const retryAt = count >= 2 ? Date.now() + PROBE_BACKOFF_MS : 0;
+					this.#probeFailures.set(s.id, { count, retryAt });
+				}
+			})
+			.catch(() => {
+				if (this.dto?.servers.some((x) => x.id === s.id) && this.probes[s.id] === "pending") {
+					this.probes[s.id] = { reachable: false, foundry: false, active: false, version: null, world: null, system: null, users: null };
+				}
+			})
+			.finally(() => {
+				this.#inflightProbes.delete(s.id);
+			});
+		this.#inflightProbes.set(s.id, task);
+		return task;
 	}
 
 	async dismiss(): Promise<void> {
@@ -341,8 +421,31 @@ export class AppStore {
 		try {
 			this.dto!.servers = await this.#backend.deleteServer(id);
 			delete this.dto!.stats[id];
+			this.#probeFailures.delete(id);
 			if (this.selectedId === id) this.selectedId = this.dto!.servers[0]?.id ?? null;
 			this.closeScreen();
+		} catch (e) {
+			this.error = String(e);
+		}
+	}
+
+	async reorderServers(ids: string[]): Promise<void> {
+		const prev = this.dto!.servers;
+		const byId = new Map(prev.map((s) => [s.id, s]));
+		const optimistic = ids.map((id) => byId.get(id)).filter((s): s is Server => Boolean(s));
+		for (const s of prev) if (!optimistic.some((x) => x.id === s.id)) optimistic.push(s);
+		this.dto!.servers = optimistic;
+		try {
+			this.dto!.servers = await this.#backend.reorderServers(ids);
+		} catch (e) {
+			this.dto!.servers = prev;
+			this.error = String(e);
+		}
+	}
+
+	async openExternal(url: string): Promise<void> {
+		try {
+			await this.#backend.openExternalUrl(url);
 		} catch (e) {
 			this.error = String(e);
 		}
@@ -434,8 +537,33 @@ export class AppStore {
 		await this.setLevers(l.adaptive ? { resMin: Math.min(value, l.resMax) } : { resMin: value, resMax: value });
 	}
 
+	async setResolutionMax(value: number): Promise<void> {
+		const l = this.tuning.resolved;
+		await this.setLevers({ resMax: Math.max(value, l.resMin) });
+	}
+
 	async resetOverrides(): Promise<void> {
+		const { scope, overrides } = this.#scopeContext();
+		const count = countOverrides(overrides);
+		if (count === 0) return;
+		this.undoSnapshot = { scope, overrides: snap(overrides), count };
+		if (this.#undoTimer !== undefined) this.#clearTimeout(this.#undoTimer);
+		this.#undoTimer = this.#setTimeout(() => {
+			this.undoSnapshot = null;
+			this.#undoTimer = undefined;
+		}, 7000);
 		await this.saveOverrides({});
+	}
+
+	async undoResetOverrides(): Promise<void> {
+		const prev = this.undoSnapshot;
+		if (!prev) return;
+		const restored = snap(prev.overrides);
+		this.undoSnapshot = null;
+		if (this.#undoTimer !== undefined) this.#clearTimeout(this.#undoTimer);
+		this.#undoTimer = undefined;
+		if (prev.scope.kind === "global") await this.saveSettings({ overrides: restored });
+		else await this.patchServer(prev.scope.id, { overrides: restored });
 	}
 
 	/** `manual` — нажатие кнопки: показываем ход и итог проверки. Фоновая — молча. */

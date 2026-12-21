@@ -1,7 +1,7 @@
 import { g } from "./foundry";
 import { collectVideos, probeVideoMesh } from "./levers/video";
 
-export const AGENT_VERSION = "0.3.1";
+export const AGENT_VERSION = "0.4.0";
 
 function plain(v: unknown): unknown {
 	try {

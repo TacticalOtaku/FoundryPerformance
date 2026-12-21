@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -21,6 +22,7 @@ struct StatsFile {
 
 pub struct Store {
     dir: PathBuf,
+    write_lock: Mutex<()>,
 }
 
 /// Запись через временный файл: ни сбой посреди записи, ни отключение питания
@@ -46,7 +48,7 @@ pub fn engine_dir() -> PathBuf {
 
 impl Store {
     pub fn new(dir: PathBuf) -> Store {
-        Store { dir }
+        Store { dir, write_lock: Mutex::new(()) }
     }
 
     pub fn default_dir() -> PathBuf {
@@ -77,6 +79,8 @@ impl Store {
 
     fn write<T: Serialize>(&self, name: &str, value: &T) -> io::Result<()> {
         let json = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+        // Serialize temp-file writes so background async persistence never races on `.tmp`
+        let _guard = self.write_lock.lock().expect("store write lock poisoned");
         write_atomic(&self.dir.join(name), json.as_bytes())
     }
 

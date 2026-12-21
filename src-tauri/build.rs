@@ -4,6 +4,8 @@ fn main() {
             "get_state",
             "save_server",
             "delete_server",
+            "reorder_servers",
+            "open_external_url",
             "save_settings",
             "probe_server",
             "launch",

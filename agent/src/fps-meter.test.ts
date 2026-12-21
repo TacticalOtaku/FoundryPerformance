@@ -20,6 +20,14 @@ describe("FrameStats", () => {
 	it("returns 0 average when empty", () => {
 		expect(new FrameStats(4).avgMs(4)).toBe(0);
 	});
+
+	it("computes 1% low directly from the ring buffer without mutating order", () => {
+		const s = new FrameStats(100);
+		s.push(50);
+		for (let i = 1; i < 100; i++) s.push(10);
+		expect(s.low1(100)).toBe(20);
+		expect(s.recent(100)[0]).toBe(50);
+	});
 });
 
 describe("low1 / summarize", () => {

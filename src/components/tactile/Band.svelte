@@ -4,17 +4,21 @@
 	type Props = { value: number; ghost?: number | null; stops?: number[]; label?: string; animate?: boolean };
 	let { value, ghost = null, stops = [], label, animate = true }: Props = $props();
 
-	const pct = (v: number) => `${Math.max(0, Math.min(1, v)) * 100}%`;
+	const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+	const scaleX = (v: number) => `scaleX(${clamp01(v)})`;
 
-	/** Шкала доливается по ширине за 350 ms, как в AIM. */
+	/** Compositor-only scaleX transition (zero layout reflow vs animating width). */
 	function fill(el: HTMLElement, v: number) {
-		let cur = v;
+		let cur = clamp01(v);
 		return {
-			update(next: number) {
-				if (next === cur) return;
-				const from = pct(cur);
+			update(nextRaw: number) {
+				const next = clamp01(nextRaw);
+				if (Math.abs(next - cur) < 0.0005) return;
+				const from = `scaleX(${cur})`;
 				cur = next;
-				if (animate && !reduceMotion()) el.animate([{ width: from }, { width: pct(next) }], { duration: 350, easing: TACTILE });
+				if (animate && !reduceMotion()) {
+					el.animate([{ transform: from }, { transform: `scaleX(${next})` }], { duration: 280, easing: TACTILE });
+				}
 			}
 		};
 	}
@@ -26,43 +30,39 @@
 	aria-label={label}
 	aria-valuemin={label ? 0 : undefined}
 	aria-valuemax={label ? 100 : undefined}
-	aria-valuenow={label ? Math.round(Math.max(0, Math.min(1, value)) * 100) : undefined}
+	aria-valuenow={label ? Math.round(clamp01(value) * 100) : undefined}
 >
-	{#if ghost !== null}<span class="ghost" style:width={pct(ghost)}></span>{/if}
-	<span class="fill" style:width={pct(value)} use:fill={value}></span>
-	{#each stops as s (s)}<span class="stop" style:left={pct(s)}></span>{/each}
+	{#if ghost !== null}<span class="ghost" style:transform={scaleX(ghost)}></span>{/if}
+	<span class="fill" style:transform={scaleX(value)} use:fill={value}></span>
+	{#each stops as s (s)}<span class="stop" style:left={`${clamp01(s) * 100}%`}></span>{/each}
 </div>
 
 <style>
 	.band {
 		position: relative;
-		height: 6px;
+		height: 4px;
 		overflow: hidden;
 		border-radius: 99px;
-		background: var(--tc-sunken);
-		box-shadow: var(--tc-press);
+		background: var(--tc-line-strong);
 	}
 	.fill,
 	.ghost {
 		position: absolute;
-		left: 0;
-		top: 0;
-		height: 100%;
+		inset: 0;
+		transform-origin: left center;
 		border-radius: 99px;
 		background: var(--tc-accent);
-		box-shadow: 0 0 10px var(--tc-glow);
 	}
 	.ghost {
 		background: var(--tc-muted);
-		box-shadow: none;
-		opacity: 0.35;
+		opacity: 0.3;
 	}
 	.stop {
 		position: absolute;
 		top: 0;
 		bottom: 0;
-		width: 2px;
-		margin-left: -1px;
+		width: 1.5px;
+		margin-left: -0.75px;
 		background: var(--tc-surface);
 	}
 </style>

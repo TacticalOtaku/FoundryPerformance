@@ -68,7 +68,17 @@ export function createMemoryBackend(opts: MemoryBackendOptions = {}): LauncherBa
 			{ id: "a3", name: "Aldarion", url: "https://www.sqyre.app/games/aldarionv210-3c11b9b6/", profile: null, overrides: {} },
 			{ id: "a2", name: "Ваншот по пятницам", url: "http://192.168.1.40:30000/", profile: "quality", overrides: { maxFps: 45 } }
 		],
-		stats: opts.seed?.stats ?? { a1: { lastSession: { avg: 52.4, low1: 31, profile: "balance", at: 0 }, lastBench: null } },
+		stats: opts.seed?.stats ?? {
+			a1: {
+				lastSession: { avg: 52.4, low1: 31, profile: "balance", at: 1_765_000_000 },
+				lastBench: null,
+				runs: [
+					{ avg: 52.4, low1: 31, profile: "balance", kind: "session", at: 1_765_000_000 },
+					{ avg: 61.8, low1: 42, min: 34, profile: "potato", kind: "bench", at: 1_764_990_000 },
+					{ avg: 38.2, low1: 21, min: 16, profile: "quality", kind: "bench", at: 1_764_980_000 }
+				]
+			}
+		},
 		presets: opts.seed?.presets ?? DEFAULT_PRESETS,
 		notice: opts.seed?.notice ?? null,
 		locale: opts.seed?.locale ?? "ru",
@@ -127,6 +137,17 @@ export function createMemoryBackend(opts: MemoryBackendOptions = {}): LauncherBa
 			delete state.stats[id];
 			if (state.settings.lastServer === id) state.settings = { ...state.settings, lastServer: null };
 			return structuredClone(state.servers);
+		},
+		async reorderServers(ids) {
+			await wait();
+			const byId = new Map(state.servers.map((s) => [s.id, s]));
+			const next = ids.map((id) => byId.get(id)).filter((s): s is Server => Boolean(s));
+			for (const s of state.servers) if (!next.some((x) => x.id === s.id)) next.push(s);
+			state.servers = next;
+			return structuredClone(state.servers);
+		},
+		async openExternalUrl() {
+			await wait();
 		},
 		async saveSettings(next) {
 			await wait();

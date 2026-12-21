@@ -3,17 +3,20 @@
 
 	let { mode, pct = 0, label }: { mode: RingMode; pct?: number; label: string } = $props();
 
-	const uid = $props.id();
-	const C = 2 * Math.PI * 60;
-	// Полное кольцо — без пунктира: «C 0» Chrome рисует половиной окружности
+	const C = 2 * Math.PI * 52;
 	const dash = $derived(
-		mode === "progress" ? `${(C * Math.min(100, Math.max(0, pct))) / 100} ${C}` : mode === "spin" ? `${C / 4} ${C}` : mode === "muted" ? "4 14" : "none"
+		mode === "progress"
+			? `${(C * Math.min(100, Math.max(0, pct))) / 100} ${C}`
+			: mode === "spin"
+				? `${C * 0.24} ${C}`
+				: mode === "muted"
+					? "3 9"
+					: "none"
 	);
-	// Свечение — SVG-фильтр с запасом области: CSS drop-shadow обрезается границей SVG квадратом
-	const glow = $derived(mode === "progress" || mode === "breathe" || mode === "full");
 	const bar = $derived(mode === "progress");
 </script>
 
+<!-- Crisp editorial gauge ring matching app-icon.svg (zero SVG blur filters for fast software/low-GPU rendering) -->
 <div
 	class="ring {mode}"
 	role={bar ? "progressbar" : undefined}
@@ -23,95 +26,98 @@
 	aria-valuenow={bar ? pct : undefined}
 	aria-hidden={bar ? undefined : "true"}
 >
-	<svg viewBox="0 0 150 150" width="150" height="150">
-		<defs>
-			<filter id="{uid}-halo" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
-				<feGaussianBlur in="SourceGraphic" stdDeviation="7" result="b" />
-				<feMerge>
-					<feMergeNode in="b" />
-					<feMergeNode in="b" />
-					<feMergeNode in="SourceGraphic" />
-				</feMerge>
-			</filter>
-			<linearGradient id="{uid}-key" x1="0" y1="0" x2="0" y2="1">
-				<stop offset="0" class="key-top" />
-				<stop offset="1" class="key-bottom" />
-			</linearGradient>
-		</defs>
-		<circle class="track" cx="75" cy="75" r="60" />
-		<g class="arc-wrap">
-			<circle class="arc" cx="75" cy="75" r="60" stroke-dasharray={dash} filter={glow ? `url(#${uid}-halo)` : undefined} />
+	<svg viewBox="0 0 132 132" width="132" height="132">
+		<!-- Subtle architectural ticks -->
+		<g class="ticks">
+			<line x1="66" y1="3" x2="66" y2="9" />
+			<line x1="129" y1="66" x2="123" y2="66" />
+			<line x1="66" y1="129" x2="66" y2="123" />
+			<line x1="3" y1="66" x2="9" y2="66" />
 		</g>
-		<circle class="key-shadow" cx="75" cy="78" r="38" />
-		<circle cx="75" cy="75" r="38" fill="url(#{uid}-key)" />
-		<circle class="dot" cx="75" cy="75" r="10" />
+		<circle class="track" cx="66" cy="66" r="52" />
+		<g class="arc-wrap">
+			<circle class="arc" cx="66" cy="66" r="52" stroke-dasharray={dash} />
+		</g>
+		<circle class="plate" cx="66" cy="66" r="35" />
+		<g class="emblem">
+			<path d="M66 47L82.5 56.5v19L66 85 49.5 75.5v-19z" class="hex" />
+			<path d="M58.5 72.5L66 59.5l7.5 13z" class="tri" />
+		</g>
 	</svg>
 </div>
 
 <style>
 	.ring {
-		width: 150px;
-		height: 150px;
+		width: 132px;
+		height: 132px;
 		flex: none;
 	}
 	svg {
 		display: block;
-		overflow: visible;
-		/* клики проходят к области перетаскивания сплэша */
 		pointer-events: none;
+	}
+	.ticks line {
+		stroke: var(--tc-line-strong);
+		stroke-width: 1.5;
+		stroke-linecap: round;
 	}
 	.track {
 		fill: none;
-		stroke: var(--tc-sunken);
-		stroke-width: 12;
+		stroke: var(--tc-line-strong);
+		stroke-width: 3;
 	}
 	.arc {
 		fill: none;
 		stroke: var(--tc-accent);
-		stroke-width: 12;
+		stroke-width: 3.5;
 		stroke-linecap: round;
-		transition: stroke-dasharray 200ms var(--tc-ease);
+		transition:
+			stroke-dasharray 180ms var(--tc-ease),
+			stroke 180ms var(--tc-ease);
 	}
 	.arc-wrap {
-		transform-origin: 75px 75px;
+		transform-origin: 66px 66px;
 		transform: rotate(-90deg);
 	}
 	.spin .arc-wrap {
-		animation: fp-spin 1.1s linear infinite;
+		animation: fp-spin 1.15s linear infinite;
 	}
 	.breathe .arc {
-		animation: fp-breathe 1.6s ease-in-out infinite;
+		animation: fp-breathe 1.5s ease-in-out infinite;
 	}
-	.full .arc,
-	.breathe .arc,
-	.error .arc,
-	.muted .arc {
-		stroke-linecap: butt;
+	.full .arc {
+		stroke: var(--tc-good);
 	}
 	.muted .arc {
 		stroke: var(--tc-muted);
-		stroke-opacity: 0.5;
+		stroke-opacity: 0.55;
+		stroke-linecap: butt;
 	}
 	.error .arc {
 		stroke: var(--tc-danger);
 	}
-	.key-top {
-		stop-color: color-mix(in oklab, var(--tc-surface), white 8%);
+	.plate {
+		fill: var(--tc-surface);
+		stroke: var(--tc-line-strong);
+		stroke-width: 1;
 	}
-	.key-bottom {
-		stop-color: var(--tc-bg);
+	.hex {
+		fill: none;
+		stroke: var(--tc-ink);
+		stroke-width: 2.2;
+		stroke-linejoin: round;
 	}
-	.key-shadow {
-		fill: #000;
-		opacity: 0.22;
-	}
-	.dot {
+	.tri {
 		fill: var(--tc-accent);
+		transition: fill 180ms var(--tc-ease);
 	}
-	.muted .dot {
+	.full .tri {
+		fill: var(--tc-good);
+	}
+	.muted .tri {
 		fill: var(--tc-muted);
 	}
-	.error .dot {
+	.error .tri {
 		fill: var(--tc-danger);
 	}
 	@keyframes fp-spin {
@@ -121,7 +127,7 @@
 	}
 	@keyframes fp-breathe {
 		50% {
-			opacity: 0.45;
+			opacity: 0.4;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
@@ -129,7 +135,7 @@
 			animation: none;
 		}
 		.spin .arc {
-			animation: fp-breathe 1.6s ease-in-out infinite;
+			animation: fp-breathe 1.5s ease-in-out infinite;
 		}
 	}
 </style>

@@ -2,7 +2,14 @@
 	import type { Snippet } from "svelte";
 	import type { HTMLInputAttributes } from "svelte/elements";
 
-	type Props = Omit<HTMLInputAttributes, "value"> & { label: string; value?: string; error?: string | null; hint?: string; mono?: boolean; end?: Snippet };
+	type Props = Omit<HTMLInputAttributes, "value"> & {
+		label: string;
+		value?: string;
+		error?: string | null;
+		hint?: string;
+		mono?: boolean;
+		end?: Snippet;
+	};
 	let { label, value = $bindable(""), error = null, hint, mono = false, end, ...rest }: Props = $props();
 	const id = $props.id();
 	const note = $derived(error || hint ? `${id}-note` : undefined);
@@ -22,13 +29,13 @@
 <style>
 	.field {
 		display: grid;
-		gap: 6px;
+		gap: 7px;
 		min-width: 0;
 	}
 	.lbl {
-		font: 500 10.5px/1.3 var(--tc-font-mono);
-		color: var(--tc-muted);
-		letter-spacing: 0.08em;
+		font: 600 10.5px/1.2 var(--tc-font-mono);
+		color: var(--tc-eyebrow);
+		letter-spacing: 0.11em;
 		text-transform: uppercase;
 	}
 	.row {
@@ -42,22 +49,24 @@
 		min-width: 0;
 		display: flex;
 		align-items: center;
-		height: 34px;
-		padding: 0 14px;
+		height: 36px;
+		padding: 0 12px;
+		border: 1px solid var(--tc-line-strong);
 		border-radius: var(--tc-r-ctl);
-		background: var(--tc-sunken);
-		box-shadow: var(--tc-press);
-		transition: box-shadow 160ms var(--tc-ease);
+		background: var(--tc-control-bg);
+		transition:
+			border-color 140ms var(--tc-ease),
+			background-color 140ms var(--tc-ease);
+	}
+	.cap:hover {
+		background: var(--tc-control-hover);
 	}
 	.cap:focus-within {
-		box-shadow:
-			var(--tc-press),
-			0 0 0 2px var(--tc-accent);
+		border-color: var(--tc-focus-border);
+		background: var(--tc-elevated);
 	}
 	.cap.bad {
-		box-shadow:
-			var(--tc-press),
-			0 0 0 1.5px var(--tc-danger);
+		border-color: color-mix(in srgb, var(--tc-danger) 70%, transparent);
 	}
 	input {
 		flex: 1;
@@ -74,16 +83,17 @@
 	}
 	input::placeholder {
 		color: var(--tc-muted);
+		opacity: 0.72;
 	}
 	input:disabled {
-		opacity: 0.6;
+		opacity: 0.5;
 	}
 	.mono {
 		font-family: var(--tc-font-mono);
 		font-size: 12.5px;
 	}
 	.note {
-		font: 500 11px/1.35 var(--tc-font-mono);
+		font: 400 11.5px/1.35 var(--tc-font-mono);
 		color: var(--tc-muted);
 	}
 	.note.bad {

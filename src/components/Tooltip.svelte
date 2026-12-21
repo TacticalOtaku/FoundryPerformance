@@ -6,7 +6,6 @@
 	let el = $state<HTMLDivElement>();
 	let pos = $state<TipPlacement>({ x: -9999, y: -9999, side: "top", arrow: 0 });
 
-	// Размер таблички известен только после отрисовки — меряем и ставим на место
 	$effect(() => {
 		const cur = tipState.current;
 		if (!cur || !el) return;
@@ -18,9 +17,11 @@
 		const hide = () => tipState.hide();
 		window.addEventListener("scroll", hide, true);
 		window.addEventListener("blur", hide);
+		window.addEventListener("resize", hide);
 		return () => {
 			window.removeEventListener("scroll", hide, true);
 			window.removeEventListener("blur", hide);
+			window.removeEventListener("resize", hide);
 		};
 	});
 
@@ -51,7 +52,7 @@
 			</ul>
 		{/if}
 		{#if d.fps !== undefined || d.look !== undefined}
-			<div class="meters mono">
+			<div class="meters">
 				{#if d.fps !== undefined}
 					<span class="meter">
 						{t("tip.meter.fps")}
@@ -75,18 +76,18 @@
 		z-index: 100;
 		display: grid;
 		gap: 6px;
-		max-width: 300px;
-		padding: 10px 12px;
-		border-radius: var(--tc-r-block);
-		background: var(--tc-surface);
-		box-shadow:
-			var(--tc-raise),
-			0 18px 40px -16px rgb(0 0 0 / 40%);
+		max-width: 304px;
+		padding: 11px 13px;
+		border: 1px solid var(--tc-line-strong);
+		border-radius: 10px;
+		background: var(--tc-menu-bg);
+		backdrop-filter: blur(12px);
+		box-shadow: var(--tc-popover);
 		color: var(--tc-ink);
 		font-size: 12.5px;
-		line-height: 1.4;
+		line-height: 1.42;
 		pointer-events: none;
-		animation: tip-in 160ms var(--tc-ease);
+		animation: tip-in 130ms var(--tc-ease);
 	}
 	b {
 		font-weight: 600;
@@ -125,9 +126,11 @@
 		display: flex;
 		gap: 14px;
 		margin-top: 2px;
-		font: 500 9.5px/1 var(--tc-font-mono);
-		letter-spacing: 0.06em;
-		color: var(--tc-muted);
+		padding-top: 6px;
+		border-top: 1px solid var(--tc-line);
+		font: 600 9.5px/1 var(--tc-font-mono);
+		letter-spacing: 0.08em;
+		color: var(--tc-eyebrow);
 	}
 	.meter {
 		display: inline-flex;
@@ -140,9 +143,9 @@
 	}
 	.bars i {
 		width: 5px;
-		height: 10px;
+		height: 9px;
 		border-radius: 2px;
-		background: var(--tc-sunken);
+		background: var(--tc-line-strong);
 	}
 	.bars.fps i.on {
 		background: var(--tc-accent);
@@ -153,7 +156,7 @@
 	@keyframes tip-in {
 		from {
 			opacity: 0;
-			transform: translateY(2px);
+			transform: translateY(-3px) scale(0.985);
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {

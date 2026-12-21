@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CORE_KEYS, coreValues, defaultValues, moduleValues, reconcile, type SettingsHost, writePreboot } from "./client-settings";
+import { clearPreboot, CORE_KEYS, coreValues, defaultValues, moduleValues, reconcile, type SettingsHost, writePreboot } from "./client-settings";
 import type { Levers } from "./types";
 
 const levers: Levers = {
@@ -58,9 +58,34 @@ describe("coreValues", () => {
 describe("writePreboot", () => {
 	it("stores JSON-encoded values", () => {
 		const store = new Map<string, string>();
-		writePreboot({ setItem: (k, v) => store.set(k, v) }, { "core.maxFPS": 45, "core.mipmap": false });
+		writePreboot(
+			{
+				getItem: (k) => store.get(k) ?? null,
+				setItem: (k, v) => void store.set(k, v),
+				removeItem: (k) => void store.delete(k)
+			},
+			{ "core.maxFPS": 45, "core.mipmap": false }
+		);
 		expect(store.get("core.maxFPS")).toBe("45");
 		expect(store.get("core.mipmap")).toBe("false");
+	});
+
+	it("backs up pre-client values and restores them in clearPreboot", () => {
+		const store = new Map<string, string>([["core.maxFPS", "30"]]);
+		const storage = {
+			getItem: (k: string) => store.get(k) ?? null,
+			setItem: (k: string, v: string) => void store.set(k, v),
+			removeItem: (k: string) => void store.delete(k)
+		};
+		writePreboot(storage, { "core.maxFPS": 60, "core.mipmap": false });
+		// Second write must not overwrite the original user backup
+		writePreboot(storage, { "core.maxFPS": 45, "core.mipmap": true });
+		expect(store.get("core.maxFPS")).toBe("45");
+
+		clearPreboot(storage);
+		expect(store.get("core.maxFPS")).toBe("30");
+		expect(store.has("core.mipmap")).toBe(false);
+		expect(store.has("fp.backup.core")).toBe(false);
 	});
 });
 

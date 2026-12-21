@@ -1,5 +1,7 @@
 <script lang="ts">
 	import Ring from "../components/splash/Ring.svelte";
+	import Band from "../components/tactile/Band.svelte";
+	import Label from "../components/tactile/Label.svelte";
 	import { backend } from "../lib/api";
 	import { t } from "../lib/i18n.svelte";
 	import { canSkip, type Phase, ringMode, SplashFlow } from "../lib/splash";
@@ -34,7 +36,7 @@
 			case "checking":
 				return `v${current}`;
 			case "downloading":
-				return phase.pct === null ? "" : `${phase.pct} %`;
+				return phase.pct === null ? "" : `${phase.pct}%`;
 			case "verifying":
 				return t("splash.verifyingHint");
 			case "restarting":
@@ -50,10 +52,14 @@
 </script>
 
 <div class="splash" class:compact={phase.kind === "error"} data-tauri-drag-region>
+	<div class="brand" data-tauri-drag-region><Label>{t("splash.eyebrow")}</Label></div>
 	<div class="ring-slot" data-tauri-drag-region>
 		<Ring mode={ringMode(phase)} pct={phase.kind === "downloading" ? (phase.pct ?? 0) : 0} label={t("splash.progressLabel")} />
 	</div>
 	<p class="title" role="status" aria-live="polite" data-tauri-drag-region>{title}</p>
+	{#if phase.kind === "downloading" && phase.pct !== null}
+		<div class="bar" data-tauri-drag-region><Band value={phase.pct / 100} animate={false} /></div>
+	{/if}
 	{#if sub}
 		<p class="sub" class:prose={phase.kind === "error"} data-tauri-drag-region>{sub}</p>
 	{/if}
@@ -70,24 +76,39 @@
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		padding: 54px 0 16px;
+		padding: 20px 18px 18px;
 		user-select: none;
 	}
-	/* ошибка бывает в три строки — кольцо поднимается, кнопка остаётся в окне */
 	.compact {
-		padding-top: 28px;
+		padding-top: 16px;
+	}
+	.brand {
+		margin-bottom: 22px;
+		pointer-events: none;
+	}
+	.compact .brand {
+		margin-bottom: 12px;
+	}
+	.ring-slot {
+		pointer-events: none;
 	}
 	.title {
-		margin-top: 26px;
-		padding: 0 20px;
-		font: 600 15px/1.3 var(--tc-font-ui);
+		margin-top: 20px;
+		padding: 0 8px;
+		font: 600 14.5px/1.3 var(--tc-font-ui);
 		text-align: center;
+		color: var(--tc-ink);
+	}
+	.bar {
+		width: min(176px, 100%);
+		margin-top: 10px;
+		pointer-events: none;
 	}
 	.sub {
 		margin-top: 6px;
-		padding: 0 24px;
+		padding: 0 10px;
 		color: var(--tc-muted);
-		font: 400 12.5px/1.4 var(--tc-font-mono);
+		font: 500 12px/1.4 var(--tc-font-mono);
 		text-align: center;
 	}
 	.prose {
@@ -98,21 +119,32 @@
 		margin-top: auto;
 		height: 30px;
 		padding: 0 14px;
-		border: 0;
-		border-radius: var(--tc-r-ctl);
-		background: transparent;
+		border: 1px solid var(--tc-line-strong);
+		border-radius: 7px;
+		background: var(--tc-control-bg);
 		color: var(--tc-muted);
-		font: 500 12.5px var(--tc-font-ui);
+		font: 500 12px/1 var(--tc-font-ui);
 		white-space: nowrap;
 		cursor: pointer;
+		transition:
+			background-color 140ms var(--tc-ease),
+			color 140ms var(--tc-ease),
+			border-color 140ms var(--tc-ease);
 	}
 	.ghost:hover {
-		background: var(--tc-accent-soft);
+		background: var(--tc-control-hover);
+		border-color: var(--tc-focus-border);
 		color: var(--tc-ink);
 	}
 	.strong {
-		background: var(--tc-surface);
-		box-shadow: var(--tc-raise);
-		color: var(--tc-ink);
+		background: var(--tc-accent);
+		border-color: transparent;
+		color: var(--tc-on-accent);
+		font-weight: 600;
+	}
+	.strong:hover {
+		background: var(--tc-accent);
+		color: var(--tc-on-accent);
+		filter: brightness(1.06);
 	}
 </style>

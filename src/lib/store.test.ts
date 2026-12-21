@@ -147,7 +147,7 @@ describe("AppStore", () => {
 		expect(v1.tone).toBe("plain");
 		expect(v1.detailKey).toBe("led.unknown");
 		expect(v1.host).toBe("www.sqyre.app");
-		expect(v1.run).toEqual({ fps: 61, profile: "potato", kind: "bench" });
+		expect(v1.run).toEqual({ fps: 61, low1: 40, min: 25, profile: "potato", kind: "bench" });
 		expect(v1.reason).toBe("last");
 
 		store.selectedId = "s2";
@@ -334,5 +334,68 @@ describe("AppStore", () => {
 		expect(timeouts.at(-1)?.ms).toBe(5000);
 		timeouts.at(-1)?.fn();
 		expect(store.updateCheck).toBe("idle");
+	});
+
+	it("probe deduplicates concurrent requests per slot and ignores results for deleted servers", async () => {
+		let calls = 0;
+		let finish!: (p: ProbeResult) => void;
+		const { store } = makeStore({
+			seed: {
+				servers: [
+					{ id: "s1", name: "S1", url: "https://s1.example.com/", profile: null, overrides: {} },
+					{ id: "s2", name: "S2", url: "https://s2.example.com/", profile: null, overrides: {} }
+				]
+			},
+			backend: {
+				probe: (url) => {
+					if (url.includes("s1")) {
+						calls++;
+						return new Promise<ProbeResult>((r) => (finish = r));
+					}
+					return Promise.resolve(probe({ foundry: true, active: true, world: "barovia", version: "14.371", users: 4 }));
+				}
+			}
+		});
+		await store.load();
+		const a = store.probe(store.dto!.servers[0]);
+		const b = store.probe(store.dto!.servers[0]);
+		expect(calls).toBe(1);
+		expect(store.slotView(store.dto!.servers[1])).toMatchObject({ world: "barovia", version: "14.371", users: 4 });
+
+		await store.deleteServer("s1");
+		finish(probe({ foundry: true, active: true, world: "ghost" }));
+		await Promise.all([a, b]);
+		expect(store.probes["s1"]).toBe("pending");
+		store.dispose();
+	});
+
+	it("supports resMax tuning, instant Undo on resetOverrides, and server reordering", async () => {
+		const { store } = makeStore({
+			seed: {
+				servers: [
+					{ id: "s1", name: "First", url: "https://one.example.com/", profile: null, overrides: {} },
+					{ id: "s2", name: "Second", url: "https://two.example.com/", profile: null, overrides: {} }
+				]
+			}
+		});
+		await store.load();
+		store.openTuning({ kind: "global" });
+		await store.setResolution(0.6);
+		await store.setResolutionMax(0.85);
+		expect(store.tuning.resolved.resMin).toBe(0.6);
+		expect(store.tuning.resolved.resMax).toBe(0.85);
+
+		await store.resetOverrides();
+		expect(store.tuning.overrideCount).toBe(0);
+		expect(store.undoSnapshot?.count).toBe(2);
+
+		await store.undoResetOverrides();
+		expect(store.tuning.resolved.resMin).toBe(0.6);
+		expect(store.tuning.resolved.resMax).toBe(0.85);
+		expect(store.undoSnapshot).toBeNull();
+
+		await store.reorderServers(["s2", "s1"]);
+		expect(store.dto!.servers.map((s) => s.id)).toEqual(["s2", "s1"]);
+		store.dispose();
 	});
 });

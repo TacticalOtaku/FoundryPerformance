@@ -29,7 +29,7 @@
 
 <!-- Витрина примитивов для превью: http://localhost:1420/?kit (только dev) -->
 <div class="kit">
-	<Shell pad="18px">
+	<Shell pad="20px"><div class="sections">
 		<Section title="Кнопки">
 			<div class="row">
 				<Button>Обычная</Button>
@@ -74,8 +74,8 @@
 			<Select label="ANGLE" options={[{ value: "d3d11", label: "D3D11" }, { value: "gl", label: "GL" }]} value={angle} onchange={(v) => (angle = v)} />
 			<Swatches label="Акцент" value={accent} onchange={(v) => (accent = v)} />
 		</Section>
-	</Shell>
-	<Tray pad="10px"><Label>Лоток</Label></Tray>
+	</div></Shell>
+	<Tray pad="12px"><Label>Лоток</Label></Tray>
 	<Core><Label>Пластина</Label></Core>
 </div>
 
@@ -86,7 +86,11 @@
 		display: grid;
 		gap: 14px;
 		align-content: start;
-		padding: 2px 14px 14px;
+		padding: 14px;
+	}
+	.sections {
+		display: grid;
+		gap: 22px;
 	}
 	.row {
 		display: flex;

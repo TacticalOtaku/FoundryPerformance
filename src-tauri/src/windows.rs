@@ -321,16 +321,24 @@ impl WindowCoordinator {
         self.inner.lock().expect("window coordinator poisoned").role_of(label)
     }
 
-    /// Вызывается на каждое движение и смену размера отслеживаемого окна.
+    /// Called on every move/resize of a tracked window. Only queries Win32 monitor
+    /// geometry when maximized/fullscreen to avoid per-pixel drag jank.
     pub fn track(&self, window: &Window) {
         let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) else { return };
+        let maximized = window.is_maximized().unwrap_or(false);
+        let fullscreen = window.is_fullscreen().unwrap_or(false);
+        let minimized = window.is_minimized().unwrap_or(false);
+        let monitors = if !minimized && (maximized || fullscreen) {
+            monitors(window.available_monitors().unwrap_or_default())
+        } else {
+            Vec::new()
+        };
         let snap = Snapshot {
             rect: Rect { x: pos.x, y: pos.y, w: size.width, h: size.height },
-            maximized: window.is_maximized().unwrap_or(false),
-            fullscreen: window.is_fullscreen().unwrap_or(false),
-            minimized: window.is_minimized().unwrap_or(false),
+            maximized,
+            fullscreen,
+            minimized,
         };
-        let monitors = monitors(window.available_monitors().unwrap_or_default());
         let mut inner = self.inner.lock().expect("window coordinator poisoned");
         let Some(role) = inner.role_of(window.label()) else { return };
         if let Some(p) = merge(inner.saved.0.get(&role).copied(), snap, &monitors) {
@@ -598,6 +606,15 @@ fn open_child(app: &AppHandle, features: NewWindowFeatures, init: Option<Arc<Str
     Ok(window)
 }
 
+fn window_bg(app: &AppHandle) -> tauri::window::Color {
+    let dark = app.try_state::<Launcher>().is_none_or(|l| l.theme_is_dark());
+    if dark {
+        tauri::window::Color(11, 13, 18, 255)
+    } else {
+        tauri::window::Color(244, 239, 230, 255)
+    }
+}
+
 pub fn open_launcher(app: &AppHandle) -> tauri::Result<()> {
     if let Some(w) = app.get_webview_window(LAUNCHER) {
         let _ = w.unminimize();
@@ -609,6 +626,7 @@ pub fn open_launcher(app: &AppHandle) -> tauri::Result<()> {
         .title("Foundry Performance")
         .inner_size(900.0, 620.0)
         .min_inner_size(820.0, 580.0)
+        .background_color(window_bg(app))
         .decorations(false)
         .center()
         .visible(false)
@@ -628,6 +646,7 @@ pub fn open_splash(app: &AppHandle) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::new(app, SPLASH, WebviewUrl::App("index.html".into()))
         .title("Foundry Performance")
         .inner_size(300.0, 340.0)
+        .background_color(window_bg(app))
         .resizable(false)
         .maximizable(false)
         .decorations(false)

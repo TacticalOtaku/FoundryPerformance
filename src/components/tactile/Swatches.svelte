@@ -53,24 +53,22 @@
 	.dot {
 		width: 24px;
 		height: 24px;
+		border: 1px solid rgb(255 255 255 / 14%);
 		border-radius: 99px;
-		background: oklch(0.73 var(--c) var(--h));
-		box-shadow:
-			inset 0 1px 0 rgb(255 255 255 / 40%),
-			var(--tc-raise);
+		background: oklch(0.62 calc(var(--c) * 0.92) var(--h));
 		transition:
-			box-shadow 160ms var(--tc-ease),
-			transform 160ms var(--tc-ease);
+			box-shadow 140ms var(--tc-ease),
+			transform 140ms var(--tc-ease);
 	}
 	:global(.tc-root[data-theme="dark"]) .dot {
-		background: oklch(0.78 var(--c) var(--h));
+		background: oklch(0.76 calc(var(--c) * 0.88) var(--h));
 	}
 	.dot:hover {
-		transform: translateY(-1px);
+		transform: translateY(-1px) scale(1.06);
 	}
 	.dot.on {
 		box-shadow:
 			0 0 0 2px var(--tc-surface),
-			0 0 0 4px var(--tc-ink);
+			0 0 0 3.5px var(--tc-ink);
 	}
 </style>

@@ -3,6 +3,7 @@
 	import Button from "../components/tactile/Button.svelte";
 	import Field from "../components/tactile/Field.svelte";
 	import Icon from "../components/tactile/Icon.svelte";
+	import Label from "../components/tactile/Label.svelte";
 	import Primary from "../components/tactile/Primary.svelte";
 	import Shell from "../components/tactile/Shell.svelte";
 	import Toggle from "../components/tactile/Toggle.svelte";
@@ -16,7 +17,6 @@
 
 	const STEPS: Exclude<InstallStep, "done">[] = ["check", "copy", "shortcuts", "register"];
 
-	// Папка по умолчанию, пока пользователь не выбрал свою
 	let dir = $derived(info.defaultDir);
 	let desktop = $state(true);
 	let launch = $state(true);
@@ -102,11 +102,12 @@
 	<Shell fill pad="26px 28px 24px">
 		<div class="cols">
 			<section class="left" data-part>
+				<Label>{t("install.channel")} · v{info.currentVersion}</Label>
 				<h1>{title}</h1>
 				<p class="lead">{lead}</p>
 
 				{#if phase === "done"}
-					<p class="ok" role="status">{t("install.done")}</p>
+					<p class="ok" role="status"><Icon name="check" size={15} />{t("install.done")}</p>
 					<div class="grow"></div>
 					{#if !launch}<Primary size="lg" onclick={() => backend.openInstalled()}>{t("install.openInstalled")}</Primary>{/if}
 				{:else}
@@ -122,14 +123,13 @@
 							onchange={validate}
 						>
 							{#snippet end()}
-								<Button disabled={phase === "running"} onclick={browse}><Icon name="folder" size={14} />{t("install.browse")}</Button>
+								<Button disabled={phase === "running"} onclick={browse}><Icon name="folder" size={13} />{t("install.browse")}</Button>
 							{/snippet}
 						</Field>
-						<div>
+						<div class="tgs">
 							<Toggle label={t("install.desktop")} checked={desktop} disabled={phase === "running"} onchange={(v) => (desktop = v)} />
 							<Toggle label={t("install.launch")} checked={launch} disabled={phase === "running"} onchange={(v) => (launch = v)} />
 						</div>
-						<!-- упало до первого шага — показать здесь; иначе ошибка стоит под своим шагом -->
 						{#if error && !step}<p class="err" role="alert">{error}</p>{/if}
 					</div>
 					<div class="grow"></div>
@@ -145,20 +145,30 @@
 			</section>
 
 			<aside class="right" data-part>
-				<Tray pad="10px 12px">
+				<Tray pad="14px 16px">
 					<ol class="steps">
 						{#each STEPS as s (s)}
 							{@const st = stepState(s)}
 							<li class={st}>
-								<span class="dot" aria-hidden="true"></span>
+								<span class="ico" aria-hidden="true">
+									{#if st === "done"}
+										<Icon name="check" size={12} />
+									{:else if st === "fail"}
+										<Icon name="warning" size={12} />
+									{:else}
+										<span class="dot"></span>
+									{/if}
+								</span>
 								<span>{t(`install.step.${s}`)}</span>
 								{#if st === "fail" && error}<p class="err" role="alert">{error}</p>{/if}
 							</li>
 						{/each}
 					</ol>
 				</Tray>
-				<Band value={pct / 100} label={t("install.progress")} />
-				<span class="pct">{pct} %</span>
+				<div class="prog">
+					<Band value={pct / 100} label={t("install.progress")} />
+					<span class="pct">{pct}%</span>
+				</div>
 			</aside>
 		</div>
 	</Shell>
@@ -167,12 +177,12 @@
 <style>
 	.install {
 		height: 100%;
-		padding: 2px 14px 14px;
+		padding: 14px;
 	}
 	.cols {
 		height: 100%;
 		display: grid;
-		grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
 		gap: 28px;
 	}
 	.left {
@@ -181,20 +191,29 @@
 		flex-direction: column;
 	}
 	h1 {
-		font: 700 28px/1.1 var(--tc-font-display);
-		letter-spacing: -0.03em;
+		margin-top: 8px;
+		font: 700 24px/1.12 var(--tc-font-display);
+		letter-spacing: -0.025em;
 		text-wrap: balance;
 	}
 	.lead {
 		margin-top: 10px;
 		color: var(--tc-muted);
+		font-size: 13.5px;
 	}
 	.form {
 		display: grid;
 		gap: 16px;
-		margin-top: 24px;
+		margin-top: 22px;
+	}
+	.tgs {
+		display: grid;
+		gap: 2px;
 	}
 	.ok {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
 		margin-top: 24px;
 		font-weight: 600;
 		color: var(--tc-good);
@@ -216,11 +235,11 @@
 		display: flex;
 		flex-direction: column;
 		justify-content: center;
-		gap: 12px;
+		gap: 14px;
 	}
 	.steps {
 		display: grid;
-		gap: 10px;
+		gap: 12px;
 		list-style: none;
 		font: 500 12px/1.3 var(--tc-font-mono);
 		color: var(--tc-muted);
@@ -233,12 +252,18 @@
 	}
 	.steps .err {
 		flex-basis: 100%;
-		padding-left: 18px;
+		padding-left: 26px;
+	}
+	.ico {
+		width: 16px;
+		height: 16px;
+		display: grid;
+		place-items: center;
+		flex: none;
 	}
 	.dot {
-		width: 8px;
-		height: 8px;
-		flex: none;
+		width: 7px;
+		height: 7px;
 		border-radius: 99px;
 		box-shadow: inset 0 0 0 1.5px var(--tc-muted);
 	}
@@ -247,21 +272,22 @@
 	}
 	.now .dot {
 		background: var(--tc-accent);
-		box-shadow: 0 0 8px var(--tc-glow);
-	}
-	.done .dot {
-		background: var(--tc-good);
 		box-shadow: none;
+	}
+	.done {
+		color: var(--tc-good);
 	}
 	.fail {
 		color: var(--tc-danger);
 	}
-	.fail .dot {
-		background: var(--tc-danger);
-		box-shadow: none;
+	.prog {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 12px;
 	}
 	.pct {
-		align-self: flex-end;
-		font: 600 12.5px/1 var(--tc-font-mono);
+		font: 600 12px/1 var(--tc-font-mono);
+		color: var(--tc-muted);
 	}
 </style>

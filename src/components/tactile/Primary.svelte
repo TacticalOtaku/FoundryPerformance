@@ -4,85 +4,118 @@
 	import { press } from "../../lib/motion";
 	import Icon, { type IconName } from "./Icon.svelte";
 
-	type Props = HTMLButtonAttributes & { children: Snippet; size?: "sm" | "lg"; tone?: "accent" | "danger"; busy?: boolean; icon?: IconName };
-	let { children, size = "sm", tone = "accent", busy = false, icon = "enter", type = "button", disabled, ...rest }: Props = $props();
+	type Props = HTMLButtonAttributes & {
+		children: Snippet;
+		size?: "sm" | "lg";
+		tone?: "accent" | "danger";
+		busy?: boolean;
+		icon?: IconName;
+		kbd?: string;
+	};
+	let { children, size = "sm", tone = "accent", busy = false, icon = "enter", kbd, type = "button", disabled, ...rest }: Props = $props();
 </script>
 
-<!-- главное действие: акцентная капсула со вложенной лункой справа (кнопка в кнопке) -->
+<!-- Crisp editorial primary CTA echoing BestiaryJournal's solid action button -->
 <button {type} class="primary {size} {tone}" aria-busy={busy} disabled={disabled || busy} use:press {...rest}>
 	<span class="text">{@render children()}</span>
-	<span class="nest" aria-hidden="true"><Icon name={icon} size={size === "lg" ? 20 : 14} /></span>
+	<span class="tail" aria-hidden="true">
+		{#if kbd}<kbd class="key">{kbd}</kbd>{/if}
+		<span class="nest"><Icon name={icon} size={size === "lg" ? 17 : 13} /></span>
+	</span>
 </button>
 
 <style>
 	.primary {
-		display: flex;
+		display: inline-flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: 10px;
+		border: 1px solid transparent;
 		border-radius: var(--tc-r-ctl);
 		background: var(--tc-accent);
 		color: var(--tc-on-accent);
-		font-weight: 700;
+		font-weight: 600;
+		line-height: 1;
 		white-space: nowrap;
 		box-shadow:
-			inset 0 1px 0 rgb(255 255 255 / 40%),
-			0 8px 18px -8px var(--tc-glow);
+			inset 0 1px 0 rgb(255 255 255 / 24%),
+			0 8px 22px -12px var(--tc-glow);
 		transition:
-			box-shadow 240ms var(--tc-ease),
-			opacity 160ms var(--tc-ease);
+			filter 140ms var(--tc-ease),
+			box-shadow 180ms var(--tc-ease),
+			opacity 140ms var(--tc-ease);
+	}
+	.primary:hover:not(:disabled) {
+		filter: brightness(1.06);
+		box-shadow:
+			inset 0 1px 0 rgb(255 255 255 / 30%),
+			0 12px 26px -10px var(--tc-glow);
 	}
 	.sm {
-		height: 34px;
-		padding: 0 3px 0 16px;
+		height: 32px;
+		padding: 0 10px 0 14px;
 		font-size: 12.5px;
 	}
 	.lg {
 		width: 100%;
-		height: 58px;
-		padding: 0 5px 0 26px;
-		font-size: 17px;
-		letter-spacing: 0.08em;
-		box-shadow:
-			inset 0 1px 0 rgb(255 255 255 / 40%),
-			0 14px 28px -12px var(--tc-glow);
+		height: 48px;
+		padding: 0 10px 0 20px;
+		border-radius: 10px;
+		font: 700 13.5px/1 var(--tc-font-display);
+		letter-spacing: 0.04em;
 	}
 	.text {
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	.tail {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		flex: none;
+	}
+	.key {
+		display: inline-flex;
+		align-items: center;
+		height: 20px;
+		padding: 0 6px;
+		border-radius: 5px;
+		border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+		background: color-mix(in srgb, currentColor 10%, transparent);
+		font: 500 9.5px/1 var(--tc-font-mono);
+		letter-spacing: 0.06em;
+		opacity: 0.85;
+	}
 	.nest {
 		display: grid;
 		place-items: center;
 		flex: none;
-		border-radius: var(--tc-r-ctl);
-		background: rgb(255 255 255 / 28%);
+		border-radius: 6px;
+		background: color-mix(in srgb, currentColor 14%, transparent);
 	}
 	.sm .nest {
-		width: 28px;
-		height: 28px;
+		width: 20px;
+		height: 20px;
 	}
 	.lg .nest {
-		width: 48px;
-		height: 48px;
+		width: 30px;
+		height: 30px;
 	}
 	.danger {
 		background: var(--tc-danger);
-		color: #fff;
-		box-shadow:
-			inset 0 1px 0 rgb(255 255 255 / 30%),
-			0 8px 18px -8px color-mix(in oklab, var(--tc-danger) 60%, transparent);
+		color: #fcfaf5;
+		box-shadow: inset 0 1px 0 rgb(255 255 255 / 20%);
 	}
 	:global(.tc-root[data-theme="dark"]) .danger {
-		color: var(--tc-sunken);
+		color: #0f1218;
 	}
 	.primary:disabled {
-		opacity: 0.45;
+		opacity: 0.42;
 		box-shadow: none;
 		cursor: not-allowed;
 	}
 	.primary[aria-busy="true"] {
-		opacity: 0.75;
+		opacity: 0.72;
 		cursor: progress;
 	}
 </style>

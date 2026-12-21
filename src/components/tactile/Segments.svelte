@@ -2,9 +2,9 @@
 	export interface SegOption<V> {
 		value: V;
 		label: string;
-		/** Короткая подпись неактивного сегмента; у активного — полная. */
+		/** Short label for inactive segment; active segment uses full label. */
 		short?: string;
-		/** Стрелки пропускают пункт: его выбирают только мышью. */
+		/** Arrow keys skip this option (mouse/pointer only). */
 		arrowSkip?: boolean;
 		disabled?: boolean;
 	}
@@ -16,7 +16,15 @@
 	import { tip as tooltip } from "../../lib/tooltip.svelte";
 	import Label from "./Label.svelte";
 
-	type Props = { label: string; options: SegOption<T>[]; value: T; onchange: (v: T) => void; showLabel?: boolean; modified?: boolean; tip?: TipData };
+	type Props = {
+		label: string;
+		options: SegOption<T>[];
+		value: T;
+		onchange: (v: T) => void;
+		showLabel?: boolean;
+		modified?: boolean;
+		tip?: TipData;
+	};
 	let { label, options, value, onchange, showLabel = true, modified = false, tip }: Props = $props();
 
 	const btns: HTMLButtonElement[] = [];
@@ -63,49 +71,57 @@
 	}
 	.segs {
 		display: flex;
-		gap: 2px;
+		gap: 3px;
 		min-width: 0;
 		padding: 3px;
+		border: 1px solid var(--tc-line-strong);
 		border-radius: var(--tc-r-ctl);
-		background: var(--tc-sunken);
-		box-shadow: var(--tc-press);
+		background: var(--tc-control-bg);
 	}
 	.seg {
 		flex: 1 1 0;
 		min-width: 0;
-		height: 30px;
+		height: 28px;
 		padding: 0 10px;
 		overflow: hidden;
-		border-radius: var(--tc-r-ctl);
+		border: 1px solid transparent;
+		border-radius: 6px;
 		color: var(--tc-muted);
 		font-size: 12.5px;
-		font-weight: 600;
+		font-weight: 500;
+		line-height: 1;
 		white-space: nowrap;
 		text-overflow: ellipsis;
 		transition:
-			color 160ms var(--tc-ease),
-			box-shadow 240ms var(--tc-ease),
-			background-color 240ms var(--tc-ease);
+			color 140ms var(--tc-ease),
+			background-color 160ms var(--tc-ease),
+			border-color 160ms var(--tc-ease);
 	}
-	.seg:hover:not(:disabled) {
+	.seg:hover:not(:disabled):not(.on) {
 		color: var(--tc-ink);
+		background: var(--tc-hover);
 	}
 	.seg.on {
-		background: var(--tc-surface);
+		background: var(--tc-elevated);
+		border-color: var(--tc-line-strong);
 		color: var(--tc-ink);
-		box-shadow: var(--tc-raise);
+		font-weight: 600;
+		box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
 	}
 	.seg:disabled {
-		opacity: 0.45;
+		opacity: 0.4;
 		cursor: not-allowed;
 	}
 	.wide .seg {
-		font: 600 11.5px/1 var(--tc-font-mono);
-		letter-spacing: 0.05em;
+		font: 500 11px/1 var(--tc-font-mono);
+		letter-spacing: 0.06em;
 	}
 	.wide .seg.on {
-		flex: 1.7 1 0;
-		font: 600 13px/1 var(--tc-font-ui);
+		flex: 1.65 1 0;
+		background: var(--tc-accent-soft);
+		border-color: color-mix(in srgb, var(--tc-accent) 42%, transparent);
+		color: var(--tc-ink);
+		font: 600 12.5px/1 var(--tc-font-ui);
 		letter-spacing: 0;
 	}
 </style>

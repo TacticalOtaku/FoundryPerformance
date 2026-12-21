@@ -12,9 +12,9 @@
 		align-items: center;
 		gap: 6px;
 		white-space: nowrap;
-		font: 500 10.5px/1.3 var(--tc-font-mono);
-		color: var(--tc-muted);
-		letter-spacing: 0.08em;
+		font: 600 10.5px/1.2 var(--tc-font-mono);
+		color: var(--tc-eyebrow);
+		letter-spacing: 0.11em;
 		text-transform: uppercase;
 	}
 	.mod {
@@ -22,6 +22,5 @@
 		height: 6px;
 		border-radius: 99px;
 		background: var(--tc-accent);
-		box-shadow: 0 0 6px var(--tc-glow);
 	}
 </style>

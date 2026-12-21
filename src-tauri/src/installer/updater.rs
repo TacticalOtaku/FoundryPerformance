@@ -7,10 +7,11 @@ use base64::Engine;
 use minisign_verify::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs;
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 pub const FEED_URL: &str = "https://github.com/TacticalOtaku/FoundryPerformance/releases/latest/download/latest.json";
@@ -116,18 +117,29 @@ pub fn verify(bytes: &[u8], m: &Manifest, allowed_prefix: &str, public_key_b64: 
     Ok(())
 }
 
-fn http_client(timeout_s: u64) -> Option<reqwest::Client> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(timeout_s))
-        .user_agent(concat!("FoundryPerformance/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .ok()
+const MAX_DOWNLOAD_BYTES: u64 = 250 * 1024 * 1024;
+
+/// Shared TLS client with keep-alive pool so periodic checks avoid reloading Windows root certs.
+fn shared_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(4))
+                .pool_idle_timeout(Duration::from_secs(60))
+                .tcp_nodelay(true)
+                .user_agent(concat!("FoundryPerformance/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .ok()
+        })
+        .as_ref()
 }
 
 pub struct Updater {
     current: Version,
     feed: FeedConfig,
     manifest: Mutex<Option<Manifest>>,
+    etag: Mutex<Option<String>>,
     cancelled: AtomicBool,
     applying: AtomicBool,
 }
@@ -138,6 +150,7 @@ impl Updater {
             current,
             feed,
             manifest: Mutex::new(None),
+            etag: Mutex::new(None),
             cancelled: AtomicBool::new(false),
             applying: AtomicBool::new(false),
         }
@@ -159,22 +172,32 @@ impl Updater {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
-    /// Проверяет ленту обновлений и кэширует найденный манифест (кнопка ставит ровно то, что показали).
+    /// Checks the update feed using ETag conditional caching and keeps the manifest for install.
     pub async fn check(&self, timeout_s: Option<u64>) -> Result<Option<UpdateDto>, &'static str> {
         if !self.feed.enabled {
             return Ok(None);
         }
         let fail = |_| "update.err.check";
-        let resp = http_client(check_timeout(timeout_s))
+        let mut req = shared_client()
             .ok_or("update.err.check")?
             .get(&self.feed.feed_url)
-            .send()
-            .await
-            .map_err(fail)?
-            .error_for_status()
-            .map_err(fail)?;
+            .timeout(Duration::from_secs(check_timeout(timeout_s)));
+        if let Some(tag) = self.etag.lock().expect("update state poisoned").clone() {
+            req = req.header(reqwest::header::IF_NONE_MATCH, tag);
+        }
+        let resp = req.send().await.map_err(fail)?;
+        if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
+            let cached = self.manifest.lock().expect("update state poisoned").clone();
+            return Ok(cached.filter(|m| is_newer(self.current, m)).map(|m| UpdateDto { version: m.version, notes: m.notes }));
+        }
+        let resp = resp.error_for_status().map_err(fail)?;
+        let next_etag = resp.headers().get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(str::to_string);
         let m = resp.json::<Manifest>().await.map_err(fail)?;
+        if next_etag.is_some() {
+            *self.etag.lock().expect("update state poisoned") = next_etag;
+        }
         if !is_newer(self.current, &m) {
+            *self.manifest.lock().expect("update state poisoned") = None;
             return Ok(None);
         }
         let dto = UpdateDto { version: m.version.clone(), notes: m.notes.clone() };
@@ -182,35 +205,62 @@ impl Updater {
         Ok(Some(dto))
     }
 
-    /// Скачивает кэшированный релиз, проверяет целостность и подпись и заменяет `target_exe`.
+    /// Streams the release straight to `<target_exe>.download`, hashes incrementally, verifies
+    /// source/SHA-256/minisign signature/version, and atomically replaces `target_exe`.
     pub async fn apply(&self, target_exe: &Path, progress: impl Fn(u8)) -> Result<(), &'static str> {
         self.cancelled.store(false, Ordering::SeqCst);
         let m = self.manifest.lock().expect("update state poisoned").clone().ok_or("update.err.download")?;
-        let bytes = self.download(&m.url, progress).await?;
-        let result = self.install_downloaded(&bytes, &m, target_exe);
+        let mut tmp = target_exe.as_os_str().to_owned();
+        tmp.push(".download");
+        let tmp = PathBuf::from(tmp);
+        let dl = self.download_to_file(&m.url, &tmp, progress).await;
+        let result = match dl {
+            Ok(hex) => self.install_from_file(&tmp, &hex, &m, target_exe),
+            Err(e) => Err(e),
+        };
+        let _ = fs::remove_file(&tmp);
         if result.is_err() {
             self.clear_applying();
         }
         result
     }
 
-    async fn download(&self, url: &str, progress: impl Fn(u8)) -> Result<Vec<u8>, &'static str> {
+    async fn download_to_file(&self, url: &str, tmp: &Path, progress: impl Fn(u8)) -> Result<String, &'static str> {
         if self.cancelled.load(Ordering::SeqCst) {
             return Err("update.err.cancelled");
         }
         let fail = |_| "update.err.download";
-        let mut resp = http_client(180).ok_or("update.err.download")?.get(url).send().await.map_err(fail)?.error_for_status().map_err(fail)?;
+        let mut resp = shared_client()
+            .ok_or("update.err.download")?
+            .get(url)
+            .timeout(Duration::from_secs(180))
+            .send()
+            .await
+            .map_err(fail)?
+            .error_for_status()
+            .map_err(fail)?;
         let total = resp.content_length().unwrap_or(0);
-        let mut buf = Vec::with_capacity(total as usize);
+        if total > MAX_DOWNLOAD_BYTES {
+            return Err("update.err.download");
+        }
+        if let Some(dir) = tmp.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let mut file = File::create(tmp).map_err(|_| "update.err.apply")?;
+        let mut hasher = Sha256::new();
+        let mut written: u64 = 0;
         let mut last = u8::MAX;
         while let Some(chunk) = resp.chunk().await.map_err(fail)? {
-            // «Пропустить» на сплэше: не докачиваем и не ставим
             if self.cancelled.load(Ordering::SeqCst) {
                 return Err("update.err.cancelled");
             }
-            buf.extend_from_slice(&chunk);
-            // Без Content-Length процентов не будет — checked_div вернёт None
-            if let Some(pct) = (buf.len() as u64 * 100).checked_div(total) {
+            written = written.saturating_add(chunk.len() as u64);
+            if written > MAX_DOWNLOAD_BYTES {
+                return Err("update.err.download");
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk).map_err(|_| "update.err.apply")?;
+            if let Some(pct) = (written * 100).checked_div(total) {
                 let pct = pct.min(100) as u8;
                 if pct != last {
                     last = pct;
@@ -221,9 +271,33 @@ impl Updater {
                 }
             }
         }
-        Ok(buf)
+        file.sync_all().map_err(|_| "update.err.apply")?;
+        Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
     }
 
+    fn install_from_file(&self, tmp: &Path, downloaded_hex: &str, m: &Manifest, target_exe: &Path) -> Result<(), &'static str> {
+        if self.cancelled.load(Ordering::SeqCst) {
+            return Err("update.err.cancelled");
+        }
+        self.applying.store(true, Ordering::SeqCst);
+        if !m.url.starts_with(&self.feed.allowed_prefix) {
+            return Err("update.err.source");
+        }
+        if !downloaded_hex.eq_ignore_ascii_case(m.sha256.trim()) {
+            return Err("update.err.hash");
+        }
+        let bytes = fs::read(tmp).map_err(|_| "update.err.apply")?;
+        verify(&bytes, m, &self.feed.allowed_prefix, &self.feed.public_key_b64)?;
+        if !is_newer(self.current, m) {
+            return Err("update.err.version");
+        }
+        if self.cancelled.load(Ordering::SeqCst) {
+            return Err("update.err.cancelled");
+        }
+        install::replace_exe(tmp, target_exe).map_err(|_| "update.err.apply")
+    }
+
+    #[cfg(test)]
     fn install_downloaded(&self, bytes: &[u8], m: &Manifest, target_exe: &Path) -> Result<(), &'static str> {
         if self.cancelled.load(Ordering::SeqCst) {
             return Err("update.err.cancelled");
@@ -233,12 +307,9 @@ impl Updater {
         if !is_newer(self.current, m) {
             return Err("update.err.version");
         }
-        if self.cancelled.load(Ordering::SeqCst) {
-            return Err("update.err.cancelled");
-        }
         let mut tmp = target_exe.as_os_str().to_owned();
         tmp.push(".download");
-        let tmp = std::path::PathBuf::from(tmp);
+        let tmp = PathBuf::from(tmp);
         fs::write(&tmp, bytes).map_err(|_| "update.err.apply")?;
         let result = install::replace_exe(&tmp, target_exe).map_err(|_| "update.err.apply");
         let _ = fs::remove_file(&tmp);
@@ -425,6 +496,48 @@ mod tests {
         assert_eq!(err, "update.err.cancelled");
         assert!(!updater.applying());
         assert_eq!(fs::read(&exe).unwrap(), b"untouched");
+    }
+
+    #[tokio::test]
+    async fn check_reuses_cached_manifest_on_304_not_modified() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}/");
+        let manifest_json = serde_json::to_string(&Manifest {
+            version: "0.2.0".into(),
+            notes: "- ETag note".into(),
+            url: format!("{base}FoundryPerformance-0.2.0.exe"),
+            sha256: HELLO_SHA256.into(),
+            signature: HELLO_SIG.into(),
+        })
+        .unwrap();
+        let saw_if_none_match = Arc::new(Mutex::new(false));
+        let flag = saw_if_none_match.clone();
+        let srv = std::thread::spawn(move || {
+            // 1st request returns 200 with ETag
+            let (mut s1, _) = listener.accept().unwrap();
+            let mut req = [0u8; 2048];
+            let _ = s1.read(&mut req);
+            let r1 = format!(
+                "HTTP/1.1 200 OK\r\nETag: \"v020\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{manifest_json}",
+                manifest_json.len()
+            );
+            s1.write_all(r1.as_bytes()).unwrap();
+            drop(s1);
+            // 2nd request expects If-None-Match and answers 304 Not Modified
+            let (mut s2, _) = listener.accept().unwrap();
+            let n = s2.read(&mut req).unwrap();
+            let head = String::from_utf8_lossy(&req[..n]).to_ascii_lowercase();
+            *flag.lock().unwrap() = head.contains("if-none-match: \"v020\"");
+            s2.write_all(b"HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let feed = FeedConfig { enabled: true, feed_url: format!("{base}latest.json"), allowed_prefix: base, public_key_b64: PUBLIC_KEY.to_string() };
+        let updater = Updater::new(Version(0, 1, 0), feed);
+        let first = updater.check(Some(4)).await.unwrap().unwrap();
+        let second = updater.check(Some(4)).await.unwrap().unwrap();
+        srv.join().unwrap();
+        assert!(*saw_if_none_match.lock().unwrap());
+        assert_eq!(first, second);
     }
 
     #[test]

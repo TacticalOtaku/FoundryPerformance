@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reorder-servers"
+description = "Enables the reorder_servers command without any pre-configured scope."
+commands.allow = ["reorder_servers"]
+
+[[permission]]
+identifier = "deny-reorder-servers"
+description = "Denies the reorder_servers command without any pre-configured scope."
+commands.deny = ["reorder_servers"]

@@ -217,11 +217,32 @@ pub struct BenchResult {
     pub at: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunEntry {
+    pub avg: f32,
+    pub low1: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f32>,
+    pub profile: ProfileId,
+    pub kind: RunKind,
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunKind {
+    Session,
+    Bench,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ServerStats {
     pub last_session: Option<FpsSummary>,
     pub last_bench: Option<BenchResult>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<RunEntry>,
 }
 
 /// Сообщение для ЖК лаунчера: ключ i18n + параметры.

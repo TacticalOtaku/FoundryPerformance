@@ -16,21 +16,30 @@
 		onchange: (v: number) => void;
 		modified?: boolean;
 		tip?: TipData;
-		/** Подписи под шкалой. */
 		ticks?: number[];
-		/** Быстрые значения под шкалой. */
 		presets?: number[];
-		/** Точный ввод числа вместо подписи значения. */
 		editable?: boolean;
 		inputLabel?: string;
 	};
-	let { label, value, min, max, step, format, onchange, modified = false, tip, ticks = [], presets = [], editable = false, inputLabel = "" }: Props = $props();
+	let {
+		label,
+		value,
+		min,
+		max,
+		step,
+		format,
+		onchange,
+		modified = false,
+		tip,
+		ticks = [],
+		presets = [],
+		editable = false,
+		inputLabel = ""
+	}: Props = $props();
 
 	const id = $props.id();
-	// Пока ручку тянут, значение только показывается; сохраняется на `change`.
 	let live = $derived(value);
 	const frac = (v: number) => (v - min) / (max - min);
-	// Шаги отсчитываются от min, как у самого range; toFixed срезает хвост вида 0.30000000000000004
 	const clamp = (v: number) => Math.min(max, Math.max(min, +(min + Math.round((v - min) / step) * step).toFixed(6)));
 
 	function commitTyped(e: Event) {
@@ -118,12 +127,15 @@
 	.readout {
 		width: 60px;
 		height: 24px;
-		padding: 0 10px;
-		border: 0;
-		border-radius: var(--tc-r-ctl);
-		background: var(--tc-sunken);
-		box-shadow: var(--tc-press);
+		padding: 0 8px;
+		border: 1px solid var(--tc-line-strong);
+		border-radius: 6px;
+		background: var(--tc-control-bg);
 		text-align: right;
+	}
+	.readout:focus-visible {
+		border-color: var(--tc-focus-border);
+		outline: none;
 	}
 	.track {
 		position: relative;
@@ -133,14 +145,19 @@
 	}
 	.thumb {
 		position: absolute;
-		top: 0;
-		width: 16px;
-		height: 16px;
-		margin-left: -8px;
+		top: 1px;
+		width: 14px;
+		height: 14px;
+		margin-left: -7px;
 		border-radius: 99px;
-		background: var(--tc-surface);
-		box-shadow: var(--tc-raise);
+		background: var(--tc-ink);
+		border: 2px solid var(--tc-surface);
+		box-shadow: 0 1px 4px rgb(0 0 0 / 35%);
 		pointer-events: none;
+		transition: transform 110ms var(--tc-ease);
+	}
+	.track:hover .thumb {
+		transform: scale(1.12);
 	}
 	input[type="range"] {
 		position: absolute;
@@ -151,11 +168,11 @@
 		cursor: pointer;
 	}
 	.track:has(input:focus-visible) .thumb {
-		outline: 2px solid var(--tc-accent);
+		outline: 2px solid var(--tc-focus-border);
 		outline-offset: 2px;
 	}
 	.presets {
 		display: flex;
-		gap: 4px;
+		gap: 5px;
 	}
 </style>

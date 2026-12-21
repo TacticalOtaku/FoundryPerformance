@@ -31,10 +31,15 @@ function whenDom(fn: () => void): void {
 
 function waitFor<T>(get: () => T | undefined, fn: (v: T) => void, timeoutMs = 120000): void {
 	const started = Date.now();
+	let delay = 50;
 	const tick = () => {
 		const v = get();
 		if (v) fn(v);
-		else if (Date.now() - started < timeoutMs) setTimeout(tick, 50);
+		else if (Date.now() - started < timeoutMs) {
+			setTimeout(tick, delay);
+			// Back off gently so unrelated pages (login/chat links) don't poll at 20 Hz
+			delay = Math.min(500, Math.round(delay * 1.6));
+		}
 	};
 	tick();
 }
@@ -112,7 +117,11 @@ if (boot && (boot.safe || !g.__FP__)) {
 		waitFor(
 			() => g.Hooks,
 			(hooks) => {
+				const syncFocus = () => runtime.onFocusChange();
 				window.addEventListener("keydown", (e) => runtime.onKey(e), true);
+				window.addEventListener("focus", syncFocus, { passive: true });
+				window.addEventListener("blur", syncFocus, { passive: true });
+				document.addEventListener("visibilitychange", syncFocus, { passive: true });
 				hooks.once("ready", () => void runtime.onReady());
 				hooks.on("canvasReady", () => runtime.onCanvasReady());
 			}

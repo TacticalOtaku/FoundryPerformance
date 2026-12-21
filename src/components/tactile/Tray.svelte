@@ -3,10 +3,10 @@
 	import type { HTMLAttributes } from "svelte/elements";
 
 	type Props = HTMLAttributes<HTMLDivElement> & { children: Snippet; pad?: string; fill?: boolean; scroll?: boolean };
-	let { children, pad = "6px", fill = false, scroll = false, ...rest }: Props = $props();
+	let { children, pad = "8px", fill = false, scroll = false, ...rest }: Props = $props();
 </script>
 
-<!-- лоток для списков: внутри плоские строки, выступает только выбранная -->
+<!-- Sunken hairline list container matching BestiaryJournal's flat editorial panels -->
 <div class="tray" class:fill class:scroll style:padding={pad} {...rest}>{@render children()}</div>
 
 <style>
@@ -16,8 +16,9 @@
 		display: flex;
 		flex-direction: column;
 		border-radius: var(--tc-r-block);
-		background: var(--tc-sunken);
-		box-shadow: var(--tc-press);
+		background: var(--tc-surface);
+		border: 1px solid var(--tc-line);
+		box-shadow: inset 0 1px 0 rgb(255 255 255 / 3%);
 	}
 	.fill {
 		height: 100%;
